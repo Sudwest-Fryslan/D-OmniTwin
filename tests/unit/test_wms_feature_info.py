@@ -384,9 +384,10 @@ def test_viewer_inspectie_mercator_venster_guards_en_geen_innerhtml():
     app_js = APP_JS.read_text(encoding="utf-8")
     index_html = INDEX_HTML.read_text(encoding="utf-8")
 
+    assert 'id="kaart-onderste-dock"' in index_html
     assert 'id="wms-inspectie-balk"' in index_html
     assert 'id="wms-feature-info-paneel"' in index_html
-    assert 'src="/static/js/app.js?v=21"' in index_html
+    assert 'src="/static/js/app.js?v=22"' in index_html
 
     # Alle 3 selectie-lagen moeten door isWmsInspectieActief() geblokkeerd worden bij inspectie
     assert app_js.count("if (isWmsInspectieActief()) return false;") >= 3
@@ -396,10 +397,21 @@ def test_viewer_inspectie_mercator_venster_guards_en_geen_innerhtml():
     assert "capture: true" in init_fn
     assert "preventDefault()" in init_fn
 
-    # Geen innerHTML in de nieuwe renderfunctie (XSS-preventie)
+    # Geen innerHTML in de nieuwe renderfuncties / SVG-builder (XSS-preventie, #560)
     render_fn = _extract_js_function(app_js, "renderWmsFeatureInfoResultaat")
     assert "innerHTML" not in render_fn
     assert "textContent" in render_fn
+
+    svg_fn = _extract_js_function(app_js, "maakInspectieIconSvg")
+    assert "createElementNS" in svg_fn
+    assert "innerHTML" not in svg_fn
+
+    sync_fn = _extract_js_function(app_js, "syncWmsInspectieUi")
+    assert "Inspectie: " in sync_fn
+    assert "btn.textContent" not in sync_fn
+
+    sel_fn = _extract_js_function(app_js, "updateSelectionUI")
+    assert "kaart-onderste-dock" in sel_fn
 
     # 101x101 venster in Node testen
     script = "\n".join(

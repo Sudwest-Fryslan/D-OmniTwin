@@ -1491,38 +1491,22 @@ textarea {
   font-style: italic;
 }
 
-/* Laag-inspectie modus (WMS GetFeatureInfo, #530) */
+/* Laag-inspectie modus (WMS GetFeatureInfo, #530 / #560) */
 .externe-laag-inspect-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--border-radius-sm);
-  cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
-}
-
-.externe-laag-inspect-btn:hover {
-  border-color: var(--primary-color);
+  margin-top: 2px;
 }
 
 .externe-laag-inspect-btn[aria-pressed="true"] {
-  background: var(--primary-color);
-  color: var(--on-action-fill);
-  border-color: var(--primary-color);
+  color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 15%, transparent);
 }
 
-.externe-laag-inspect-btn:focus-visible,
-.wms-inspectie-actie-btn:focus-visible,
-.wms-inspectie-stop-btn:focus-visible,
+.externe-laag-inspect-btn[hidden] {
+  display: none;
+}
+
 .wms-feature-info-sluit:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 2px solid var(--tooltip-text);
   outline-offset: 2px;
 }
 
@@ -1530,24 +1514,28 @@ textarea {
   cursor: crosshair;
 }
 
-.wms-inspectie-balk {
-  position: absolute;
-  top: var(--spacing-md);
+.kaart-onderste-dock {
+  position: fixed;
+  bottom: 40px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 16;
+  z-index: 1000;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 2 * var(--spacing-md));
-  padding: 6px 10px;
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border: 2px solid var(--primary-color);
-  border-radius: 999px;
-  box-shadow: 0 4px 12px var(--shadow-color);
-  font-size: 0.82rem;
-  font-weight: 600;
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+
+.kaart-onderste-dock > * {
+  pointer-events: auto;
+}
+
+.kaart-onderste-dock .selection-badge {
+  position: static;
+  transform: none;
+  max-width: 100%;
 }
 
 .wms-inspectie-balk[hidden] {
@@ -1560,40 +1548,16 @@ textarea {
   text-overflow: ellipsis;
 }
 
-.wms-inspectie-actie-btn,
-.wms-inspectie-stop-btn {
-  flex: none;
-  padding: 3px 9px;
-  font-size: 0.76rem;
-  font-weight: 600;
-  border-radius: 999px;
-  cursor: pointer;
-  border: 1px solid var(--border-color);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-}
-
-.wms-inspectie-stop-btn {
-  background: var(--primary-color);
-  color: var(--on-action-fill);
-  border-color: var(--primary-color);
-}
-
 .wms-feature-info-paneel {
-  position: absolute;
-  top: calc(var(--spacing-md) + 52px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 25;
-  width: min(440px, calc(100% - 2 * var(--spacing-md)));
-  max-height: min(60vh, 460px);
+  width: min(440px, calc(100vw - 40px));
+  max-height: min(38vh, 340px);
   display: flex;
   flex-direction: column;
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--tooltip-bg) 96%, transparent);
+  color: var(--tooltip-text);
+  border: 1px solid color-mix(in srgb, var(--tooltip-text) 20%, transparent);
   border-radius: var(--border-radius-md);
-  box-shadow: 0 8px 24px var(--shadow-color);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   overflow: hidden;
 }
 
@@ -1606,16 +1570,16 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--panel-border);
-  background: var(--tint-subtle);
+  padding: 9px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tooltip-text) 16%, transparent);
+  background: color-mix(in srgb, var(--tooltip-text) 6%, transparent);
 }
 
 .wms-feature-info-titel {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 700;
-  color: var(--text-primary);
+  color: var(--tooltip-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1623,19 +1587,18 @@ textarea {
 
 .wms-feature-info-sluit {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border: none;
-  border-radius: var(--border-radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tooltip-text) 12%, transparent);
+  color: var(--tooltip-text);
   cursor: pointer;
-  font-size: 0.95rem;
+  font-size: 0.85rem;
 }
 
 .wms-feature-info-sluit:hover {
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  background: color-mix(in srgb, var(--tooltip-text) 24%, transparent);
 }
 
 .wms-feature-info-inhoud {
@@ -1643,39 +1606,39 @@ textarea {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   font-size: 0.8rem;
 }
 
 .wms-feature-info-object {
-  border: 1px solid var(--panel-border);
+  border: 1px solid color-mix(in srgb, var(--tooltip-text) 14%, transparent);
   border-radius: var(--border-radius-sm);
-  padding: 8px;
-  background: var(--bg-primary);
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--tooltip-text) 6%, transparent);
 }
 
 .wms-feature-info-object-kop {
   font-weight: 700;
   margin-bottom: 6px;
-  color: var(--text-primary);
+  color: var(--tooltip-text);
 }
 
 .wms-feature-info-lijst {
   margin: 0;
   display: grid;
   grid-template-columns: minmax(90px, 42%) 1fr;
-  gap: 4px 8px;
+  gap: 4px 10px;
 }
 
 .wms-feature-info-lijst dt {
   font-weight: 600;
-  color: var(--text-secondary);
+  color: color-mix(in srgb, var(--tooltip-text) 72%, transparent);
   word-break: break-word;
 }
 
 .wms-feature-info-lijst dd {
   margin: 0;
-  color: var(--text-primary);
+  color: var(--tooltip-text);
   word-break: break-word;
 }
 
@@ -1684,15 +1647,16 @@ textarea {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 0.76rem;
-  background: var(--bg-primary);
+  color: var(--tooltip-text);
+  background: color-mix(in srgb, var(--tooltip-text) 6%, transparent);
   padding: 8px;
   border-radius: var(--border-radius-sm);
-  border: 1px solid var(--panel-border);
+  border: 1px solid color-mix(in srgb, var(--tooltip-text) 14%, transparent);
 }
 
 .wms-feature-info-leeg {
   margin: 0;
-  color: var(--text-secondary);
+  color: color-mix(in srgb, var(--tooltip-text) 78%, transparent);
   font-style: italic;
 }
 
