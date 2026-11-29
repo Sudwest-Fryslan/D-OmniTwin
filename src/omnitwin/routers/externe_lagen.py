@@ -84,7 +84,9 @@ _VALID_WMS_CRS = frozenset({"EPSG:3857", "EPSG:28992", "EPSG:4326", "CRS:84"})
 _VALID_WMS_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 _WMS_FEATURE_INFO_MAX_BYTES = 1_048_576  # 1 MB limiet (#530)
 _WMS_FEATURE_INFO_TIMEOUT_SEC = 15.0
+# Gelijk houden met filterFeatureEigenschappen in static/js/app.js (#564)
 _TECH_FEATURE_INFO_VELDEN = frozenset({"geom", "the_geom", "geometry", "bbox", "boundedby"})
+_INFO_BRONTYPES = frozenset({"WMS", "WFS", "lokaal"})
 _OGC_WMS_PARAMS = frozenset(
     {
         "service",
@@ -177,6 +179,12 @@ class ExterneKaartlaagCreate(BaseModel):
             if not data.get("filter_type"):
                 data["filter_type"] = "alles"
         return data
+
+    @model_validator(mode="after")
+    def normaliseer_info_actief(self):
+        if self.bron_type not in _INFO_BRONTYPES:
+            self.info_actief = False
+        return self
 
     @field_validator("wms_stijl")
     @classmethod
@@ -1145,7 +1153,7 @@ def admin_create_laag(
             "kompas_thema_naam": data.kompas_thema_naam,
             "gekoppelde_indicatoren": [str(u) for u in data.gekoppelde_indicatoren],
             "wms_stijl": data.wms_stijl,
-            "info_actief": bool(data.info_actief) if data.bron_type == "WMS" else False,
+            "info_actief": bool(data.info_actief),
             "toegang": data.toegang,
         },
     )
@@ -1168,7 +1176,9 @@ def admin_update_laag(
 ):
     """Bestaande externe kaartlaag bijwerken."""
     # Verifieer dat laag bestaat
-    existing = db.execute(text("SELECT id FROM externe_kaartlagen WHERE id = :id"), {"id": laag_id}).fetchone()
+    existing = db.execute(
+        text("SELECT id, bron_type FROM externe_kaartlagen WHERE id = :id"), {"id": laag_id}
+    ).fetchone()
     if not existing:
         raise HTTPException(404, f"Kaartlaag {laag_id} niet gevonden")
 
@@ -1203,6 +1213,15 @@ def admin_update_laag(
         if value is not None:
             updates.append(f"{field_name} = :{field_name}")
             params[field_name] = value
+
+    bestaand_bron_type = getattr(existing, "bron_type", None) or (existing[1] if len(existing) > 1 else None)
+    effectief_bron_type = data.bron_type or bestaand_bron_type
+    if effectief_bron_type and effectief_bron_type not in _INFO_BRONTYPES:
+        if "info_actief" in params:
+            params["info_actief"] = False
+        elif data.bron_type is not None:
+            updates.append("info_actief = :info_actief")
+            params["info_actief"] = False
 
     # Nullable velden die expliciet gewist mogen worden (null of lege lijst via model_fields_set)
     for nullable_text_field in ("groep_naam", "kompas_thema_naam", "wms_stijl"):

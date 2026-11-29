@@ -387,7 +387,7 @@ def test_viewer_inspectie_mercator_venster_guards_en_geen_innerhtml():
     assert 'id="kaart-onderste-dock"' in index_html
     assert 'id="wms-inspectie-balk"' in index_html
     assert 'id="wms-feature-info-paneel"' in index_html
-    assert 'src="/static/js/app.js?v=22"' in index_html
+    assert 'src="/static/js/app.js?v=23"' in index_html
 
     # Alle 3 selectie-lagen moeten door isWmsInspectieActief() geblokkeerd worden bij inspectie
     assert app_js.count("if (isWmsInspectieActief()) return false;") >= 3
@@ -435,3 +435,149 @@ def test_viewer_inspectie_mercator_venster_guards_en_geen_innerhtml():
     assert b12[2] > b12[0] and b12[3] > b12[1]
     # Hogere zoom betekent kleiner venster in meters
     assert (b15[2] - b15[0]) < (b12[2] - b12[0])
+
+
+def test_pydantic_info_actief_per_brontype_en_import():
+    """info_actief is toegestaan voor WMS, WFS en lokaal, en altijd False bij GeoJSON (#564)."""
+    for bt in ("WMS", "WFS", "lokaal"):
+        laag = ExterneKaartlaagCreate(
+            naam=f"Laag {bt}",
+            bron_type=bt,
+            url="https://geo.example.org/bron",
+            typename="swf:test",
+            info_actief=True,
+        )
+        assert laag.info_actief is True
+
+    geojson_laag = ExterneKaartlaagCreate(
+        naam="Laag GeoJSON",
+        bron_type="GeoJSON",
+        url="https://geo.example.org/data.geojson",
+        info_actief=True,
+    )
+    assert geojson_laag.info_actief is False
+
+    cur = _BeheerCursor()
+    beheer.externe_kaartlagen(
+        cur,
+        [
+            {"naam": "WFS Laag", "bron_type": "WFS", "url": "https://geo.example.org/wfs", "info_actief": "true"},
+            {"naam": "Lokale Laag", "bron_type": "lokaal", "url": "bomen.gpkg", "info_actief": "true"},
+            {
+                "naam": "GeoJSON Laag",
+                "bron_type": "GeoJSON",
+                "url": "https://geo.example.org/a.json",
+                "info_actief": "true",
+            },
+        ],
+    )
+    assert cur.lagen["WFS Laag"]["info_actief"] is True
+    assert cur.lagen["Lokale Laag"]["info_actief"] is True
+    assert cur.lagen["GeoJSON Laag"]["info_actief"] is False
+
+
+def test_admin_update_laag_info_actief_validatie():
+    """admin_update_laag handhaaft _INFO_BRONTYPES ook bij gedeeltelijke updates (#564)."""
+
+    class _UpdateDb:
+        def __init__(self, bestaand_bron_type: str):
+            self.bestaand_bron_type = bestaand_bron_type
+            self.update_params: dict | None = None
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            if sql.strip().startswith("SELECT"):
+                return SimpleNamespace(fetchone=lambda: SimpleNamespace(id=1, bron_type=self.bestaand_bron_type))
+            self.update_params = dict(params or {})
+            return SimpleNamespace(fetchone=lambda: (1,))
+
+        def commit(self):
+            return None
+
+    db_wfs = _UpdateDb("WFS")
+    el_router.admin_update_laag(1, ExterneKaartlaagUpdate(info_actief=True), db_wfs)
+    assert db_wfs.update_params["info_actief"] is True
+
+    db_geojson = _UpdateDb("GeoJSON")
+    el_router.admin_update_laag(1, ExterneKaartlaagUpdate(info_actief=True), db_geojson)
+    assert db_geojson.update_params["info_actief"] is False
+
+    db_switch = _UpdateDb("WFS")
+    el_router.admin_update_laag(1, ExterneKaartlaagUpdate(bron_type="GeoJSON"), db_switch)
+    assert db_switch.update_params["info_actief"] is False
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js niet gevonden")
+def test_vector_inspectie_eigenschappen_en_picking():
+    """JS-propertyfilter matcht Python exact, overlay picking is inspectie-gebonden en XSS-veilig (#564)."""
+    app_js = APP_JS.read_text(encoding="utf-8")
+
+    # Statische checks: inspecteerPunt, depth: 10, pickable guard, geen innerHTML
+    for fn_naam in ("normaliseerFeatureWaarde", "filterFeatureEigenschappen", "inspecteerVectorPunt", "inspecteerPunt"):
+        fn_code = _extract_js_function(app_js, fn_naam)
+        assert "innerHTML" not in fn_code
+
+    vec_fn = _extract_js_function(app_js, "inspecteerVectorPunt")
+    assert "pickMultipleObjects" in vec_fn
+    assert "depth: 10" in vec_fn
+
+    deck_fn = _extract_js_function(app_js, "maakExterneDeckLaag")
+    assert "pickable: !isOverlay || inspecteerbaar" in deck_fn
+    assert "autoHighlight: !isOverlay" in deck_fn
+
+    init_fn = _extract_js_function(app_js, "initWmsInspectieUi")
+    assert "inspecteerPunt(" in init_fn
+    assert "inspecteerPunt(state.wmsInspectieLaagId" in app_js
+
+    # Zelfde fixture door Python en JS halen voor identieke uitkomst
+    fixture = {
+        "geom": "POINT(1 2)",
+        "the_geom": "MULTIPOLYGON(...)",
+        "geometry": {"type": "Point"},
+        "bbox": [0, 0, 1, 1],
+        "boundedBy": "x",
+        "naam": "  Monumentale eik  ",
+        "monumentaal": True,
+        "gekapt": False,
+        "leeg": "   ",
+        "niks": None,
+        "leeg_obj": {},
+        "leeg_lijst": [],
+        "hoogte_m": 14.5,
+        "tags": {"soort": "Quercus"},
+    }
+    verwacht_py = el_router._filter_wms_eigenschappen(fixture)
+
+    script = "\n".join(
+        [
+            "const _TECH_FEATURE_INFO_VELDEN = new Set(['geom', 'the_geom', 'geometry', 'bbox', 'boundedby']);",
+            _extract_js_function(app_js, "isVectorInspectieLaag"),
+            _extract_js_function(app_js, "normaliseerFeatureWaarde"),
+            _extract_js_function(app_js, "filterFeatureEigenschappen"),
+            f"const props = {json.dumps(fixture)};",
+            "const eigenschappen = filterFeatureEigenschappen(props);",
+            "const flags = {",
+            "  wfsAan: isVectorInspectieLaag({ bron_type: 'WFS', info_actief: true }),",
+            "  lokaalAan: isVectorInspectieLaag({ bron_type: 'lokaal', info_actief: true }),",
+            "  wms: isVectorInspectieLaag({ bron_type: 'WMS', info_actief: true }),",
+            "  geojson: isVectorInspectieLaag({ bron_type: 'GeoJSON', info_actief: true }),",
+            "  wfsUit: isVectorInspectieLaag({ bron_type: 'WFS', info_actief: false }),",
+            "};",
+            "console.log(JSON.stringify({ eigenschappen, flags }));",
+        ]
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout)
+    assert [e["sleutel"] for e in out["eigenschappen"]] == [e["sleutel"] for e in verwacht_py]
+    for js_item, py_item in zip(out["eigenschappen"], verwacht_py, strict=True):
+        if js_item["sleutel"] == "tags":
+            assert json.loads(js_item["waarde"]) == json.loads(py_item["waarde"])
+        else:
+            assert js_item["waarde"] == py_item["waarde"]
+    assert out["flags"] == {
+        "wfsAan": True,
+        "lokaalAan": True,
+        "wms": False,
+        "geojson": False,
+        "wfsUit": False,
+    }

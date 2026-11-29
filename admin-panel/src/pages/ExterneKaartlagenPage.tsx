@@ -222,7 +222,7 @@ export const ExterneKaartlagenPage: React.FC = () => {
             groep_naam: form.groep_naam?.trim() || null,
             kompas_thema_naam: form.kompas_thema_naam?.trim() || null,
             wms_stijl: form.wms_stijl?.trim() || null,
-            info_actief: form.bron_type === 'WMS' ? Boolean(form.info_actief) : false,
+            info_actief: ['WMS', 'WFS', 'lokaal'].includes(form.bron_type) ? Boolean(form.info_actief) : false,
             groep_volgorde: Number(form.groep_volgorde) || 0,
             gekoppelde_indicatoren: form.gekoppelde_indicatoren || [],
         };
@@ -580,13 +580,11 @@ export const ExterneKaartlagenPage: React.FC = () => {
                                         } else if (v === 'lokaal') {
                                             next.filter_type = 'alles';
                                             next.filter_waarde = '';
-                                            next.info_actief = false;
                                         } else if (wasWms && v === 'WFS') {
                                             if (prev.versie === '1.3.0') next.versie = '2.0.0';
                                             if (prev.srsname === 'EPSG:3857') next.srsname = 'EPSG:28992';
                                             if (prev.opacity === 0.8) next.opacity = 0.15;
-                                            next.info_actief = false;
-                                        } else {
+                                        } else if (v === 'GeoJSON') {
                                             next.info_actief = false;
                                         }
                                         return next;
@@ -636,23 +634,29 @@ export const ExterneKaartlagenPage: React.FC = () => {
                                 placeholder={form.bron_type === 'WMS' ? 'bijv. swf:gv_bomen' : 'bijv. bag:woonplaats'} />
                         </div>
 
-                        {/* WMS Stijl & Objectinformatie (alleen bij WMS) */}
+                        {/* WMS Stijl (alleen bij WMS) */}
                         {form.bron_type === 'WMS' && (
-                            <>
-                                <div className="form-group">
-                                    <label className="form-label" htmlFor="el-wms-stijl">WMS Stijl (optioneel)</label>
-                                    <input id="el-wms-stijl" className="form-control" value={form.wms_stijl || ''}
-                                        onChange={e => updateField('wms_stijl', e.target.value || null)}
-                                        placeholder="Standaard serverstijl (leeg laten)" />
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="el-info-actief" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
-                                        <input id="el-info-actief" type="checkbox" checked={Boolean(form.info_actief)}
-                                            onChange={e => updateField('info_actief', e.target.checked)} />
-                                        <span>Objectinformatie bij klik (GetFeatureInfo) inschakelen</span>
-                                    </label>
-                                </div>
-                            </>
+                            <div className="form-group">
+                                <label className="form-label" htmlFor="el-wms-stijl">WMS Stijl (optioneel)</label>
+                                <input id="el-wms-stijl" className="form-control" value={form.wms_stijl || ''}
+                                    onChange={e => updateField('wms_stijl', e.target.value || null)}
+                                    placeholder="Standaard serverstijl (leeg laten)" />
+                            </div>
+                        )}
+
+                        {/* Objectinformatie bij klik (WMS, WFS en lokaal) */}
+                        {['WMS', 'WFS', 'lokaal'].includes(form.bron_type) && (
+                            <div className="form-group">
+                                <label htmlFor="el-info-actief" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem' }}>
+                                    <input id="el-info-actief" type="checkbox" checked={Boolean(form.info_actief)}
+                                        onChange={e => updateField('info_actief', e.target.checked)} />
+                                    <span>
+                                        {form.bron_type === 'WMS'
+                                            ? 'Objectinformatie bij klik (GetFeatureInfo) inschakelen'
+                                            : 'Objectinformatie bij klik inschakelen'}
+                                    </span>
+                                </label>
+                            </div>
                         )}
 
                         {/* Vectorvelden: SRS & Filter (niet relevant voor WMS) */}
@@ -898,12 +902,15 @@ export const ExterneKaartlagenPage: React.FC = () => {
                                                                 Serverstijl ({Math.round(laag.opacity * 100)}%){laag.info_actief ? ' · Klik-info' : ''}
                                                             </span>
                                                         ) : (
-                                                            <div style={{ display: 'flex', justifyContent: 'center', gap: '4px' }}>
+                                                            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                                                                 <span style={{
                                                                     display: 'inline-block', width: '20px', height: '20px',
                                                                     borderRadius: '4px', border: '2px solid ' + laag.kleur_lijn,
                                                                     background: laag.kleur_fill + Math.round(laag.opacity * 255).toString(16).padStart(2, '0'),
                                                                 }} title={`Lijn: ${laag.kleur_lijn}, Vul: ${laag.kleur_fill}, Opacity: ${Math.round(laag.opacity * 100)}%`} />
+                                                                {laag.info_actief && (
+                                                                    <span className="badge" style={{ fontSize: '0.72rem' }}>Klik-info</span>
+                                                                )}
                                                             </div>
                                                         )}
                                                     </td>

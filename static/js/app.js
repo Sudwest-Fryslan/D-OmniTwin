@@ -811,9 +811,16 @@ function initDeckGL() {
 
         // Track B4: Cursor feedback bij hover over pickable objecten
         onClick: (info) => {
-            if (isWmsInspectieActief() && Array.isArray(info?.coordinate) && info.coordinate.length >= 2) {
-                inspecteerWmsPunt(state.wmsInspectieLaagId, info.coordinate);
-                return true;
+            if (isWmsInspectieActief()) {
+                const laag = vindActieveWmsLaag(state.wmsInspectieLaagId);
+                if (isVectorInspectieLaag(laag) && Number.isFinite(info?.x) && Number.isFinite(info?.y)) {
+                    inspecteerPunt(state.wmsInspectieLaagId, info.coordinate, [info.x, info.y]);
+                    return true;
+                }
+                if (Array.isArray(info?.coordinate) && info.coordinate.length >= 2) {
+                    inspecteerPunt(state.wmsInspectieLaagId, info.coordinate, [info?.x, info?.y]);
+                    return true;
+                }
             }
             return false;
         },
@@ -2106,6 +2113,18 @@ function vindActieveWmsLaag(laagId) {
     return null;
 }
 
+function isVectorInspectieLaag(laag) {
+    return Boolean(laag && laag.info_actief && (laag.bron_type === 'WFS' || laag.bron_type === 'lokaal'));
+}
+
+function herrenderExterneKaartlagen() {
+    if (state.currentData) {
+        displayOnMap(state.currentData);
+    } else {
+        renderExterneLagenOnly();
+    }
+}
+
 function syncWmsInspectieUi() {
     if (typeof document === 'undefined') return;
     const actief = isWmsInspectieActief();
@@ -2148,8 +2167,12 @@ function sluitWmsFeatureInfoPaneel(opts = {}) {
 
 function stopWmsInspectie(opts = {}) {
     const wasActief = isWmsInspectieActief();
+    const vorigeLaag = vindActieveWmsLaag(state.wmsInspectieLaagId);
     state.wmsInspectieLaagId = null;
     syncWmsInspectieUi();
+    if (isVectorInspectieLaag(vorigeLaag)) {
+        herrenderExterneKaartlagen();
+    }
     if (opts.sluitPaneel) {
         sluitWmsFeatureInfoPaneel({ herstelFocus: false });
     }
@@ -2165,9 +2188,14 @@ function toggleWmsInspectie(laagId, triggerEl = null) {
         stopWmsInspectie({ sluitPaneel: true, herstelFocus: false });
         return;
     }
+    const vorigeLaag = vindActieveWmsLaag(state.wmsInspectieLaagId);
+    const nieuweLaag = vindActieveWmsLaag(doelId);
     if (triggerEl) state.wmsInspectieTriggerEl = triggerEl;
     state.wmsInspectieLaagId = doelId;
     syncWmsInspectieUi();
+    if (isVectorInspectieLaag(vorigeLaag) || isVectorInspectieLaag(nieuweLaag)) {
+        herrenderExterneKaartlagen();
+    }
 }
 
 function renderWmsFeatureInfoResultaat(laagNaam, payload, foutMelding = null) {
@@ -2231,6 +2259,64 @@ function renderWmsFeatureInfoResultaat(laagNaam, payload, foutMelding = null) {
     paneel.focus();
 }
 
+// Gelijk houden met _TECH_FEATURE_INFO_VELDEN en _filter_wms_eigenschappen in src/omnitwin/routers/externe_lagen.py (#564)
+const _TECH_FEATURE_INFO_VELDEN = new Set(['geom', 'the_geom', 'geometry', 'bbox', 'boundedby']);
+
+function normaliseerFeatureWaarde(waarde) {
+    if (waarde === null || waarde === undefined) return null;
+    if (typeof waarde === 'boolean') return waarde ? 'Ja' : 'Nee';
+    if (typeof waarde === 'object') {
+        const tekst = JSON.stringify(waarde);
+        return tekst && tekst !== '{}' && tekst !== '[]' ? tekst : null;
+    }
+    const tekst = String(waarde).trim();
+    return tekst || null;
+}
+
+function filterFeatureEigenschappen(props) {
+    if (!props || typeof props !== 'object' || Array.isArray(props)) return [];
+    const uit = [];
+    for (const [sleutel, waarde] of Object.entries(props)) {
+        const sleutelTekst = String(sleutel).trim();
+        if (!sleutelTekst || _TECH_FEATURE_INFO_VELDEN.has(sleutelTekst.toLowerCase())) continue;
+        const waardeTekst = normaliseerFeatureWaarde(waarde);
+        if (waardeTekst === null) continue;
+        uit.push({ sleutel: sleutelTekst, waarde: waardeTekst });
+    }
+    return uit;
+}
+
+function inspecteerVectorPunt(laag, pixel) {
+    if (!laag || !state.deckgl || typeof state.deckgl.pickMultipleObjects !== 'function') return;
+    if (!Array.isArray(pixel) || pixel.length < 2) return;
+    const x = Number(pixel[0]);
+    const y = Number(pixel[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+
+    const hits = state.deckgl.pickMultipleObjects({
+        x,
+        y,
+        radius: 4,
+        depth: 10,
+        layerIds: [`externe-laag-${laag.id}`],
+    }) || [];
+
+    const features = hits
+        .map((h) => ({ eigenschappen: filterFeatureEigenschappen(h?.object?.properties) }))
+        .filter((f) => f.eigenschappen.length > 0);
+
+    renderWmsFeatureInfoResultaat(laag.naam || '', { features });
+}
+
+function inspecteerPunt(laagId, coordinate, pixel) {
+    const laag = vindActieveWmsLaag(laagId);
+    if (isVectorInspectieLaag(laag)) {
+        inspecteerVectorPunt(laag, pixel);
+        return;
+    }
+    inspecteerWmsPunt(laagId, coordinate);
+}
+
 async function inspecteerWmsPunt(laagId, coordinate) {
     if (!Array.isArray(coordinate) || coordinate.length < 2) return;
     const laag = vindActieveWmsLaag(laagId);
@@ -2278,10 +2364,23 @@ function initWmsInspectieUi() {
     if (middenBtn) {
         middenBtn.addEventListener('click', () => {
             if (!isWmsInspectieActief()) return;
+            const laag = vindActieveWmsLaag(state.wmsInspectieLaagId);
+            if (isVectorInspectieLaag(laag)) {
+                const canvas = state.deckgl?.canvas || document.getElementById('map-container')?.querySelector('canvas');
+                if (!canvas) return;
+                const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+                const px = rect && rect.width > 0 ? rect.width / 2 : (canvas.clientWidth || canvas.width || 0) / 2;
+                const py = rect && rect.height > 0 ? rect.height / 2 : (canvas.clientHeight || canvas.height || 0) / 2;
+                if (px > 0 && py > 0) {
+                    state.wmsInspectieTriggerEl = middenBtn;
+                    inspecteerPunt(state.wmsInspectieLaagId, null, [px, py]);
+                }
+                return;
+            }
             const v = state.currentViewState;
             if (v && Number.isFinite(Number(v.longitude)) && Number.isFinite(Number(v.latitude))) {
                 state.wmsInspectieTriggerEl = middenBtn;
-                inspecteerWmsPunt(state.wmsInspectieLaagId, [v.longitude, v.latitude]);
+                inspecteerPunt(state.wmsInspectieLaagId, [v.longitude, v.latitude], null);
             }
         });
     }
@@ -2485,7 +2584,7 @@ function renderExterneLaagRij(laag, targetContainer, rootContainer, opts = {}) {
     if (laag.toegang === 'intern') label.appendChild(internLabel());
     item.appendChild(label);
 
-    if (isWms && laag.info_actief) {
+    if ((isWms && laag.info_actief) || isVectorInspectieLaag(laag)) {
         const inspectBtn = document.createElement('button');
         inspectBtn.type = 'button';
         inspectBtn.className = 'layer-info-btn externe-laag-inspect-btn';
@@ -2892,6 +2991,7 @@ function maakExterneDeckLaag(laagIdStr, entry) {
     const fillOpacity = Math.round(Math.max(0, Math.min(1, laagOpacity)) * 255);
     const lineOpacity = Math.round((laagOpacity === 0 ? 0 : Math.min(1, laagOpacity + 0.5)) * 255);
     const isOverlay = laag.laag_type === 'overlay';
+    const inspecteerbaar = isVectorInspectieLaag(laag) && String(state.wmsInspectieLaagId) === laagIdStr;
 
     return new GeoJsonLayer({
         id: `externe-laag-${laagIdStr}`,
@@ -2906,7 +3006,7 @@ function maakExterneDeckLaag(laagIdStr, entry) {
         getLineWidth: 3,
         lineWidthMinPixels: 2,
 
-        pickable: !isOverlay,
+        pickable: !isOverlay || inspecteerbaar,
         autoHighlight: !isOverlay,
         highlightColor: [...lijnRgb, 80],
 
