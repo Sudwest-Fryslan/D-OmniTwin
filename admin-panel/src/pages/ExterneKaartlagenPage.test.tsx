@@ -213,4 +213,29 @@ describe('ExterneKaartlagenPage (#527)', () => {
             )
         );
     });
+
+    it('toont info_actief bij WFS en lokaal, verbergt en reset bij GeoJSON (#564)', async () => {
+        render(<ExterneKaartlagenPage />);
+
+        await userEvent.click(await screen.findByRole('button', { name: /Nieuwe Laag/ }));
+
+        const bronSelect = screen.getByLabelText('Bron Type') as HTMLSelectElement;
+        expect(bronSelect.value).toBe('WFS');
+
+        const infoCheckbox = screen.getByLabelText(/Objectinformatie bij klik inschakelen/i) as HTMLInputElement;
+        expect(infoCheckbox).toBeInTheDocument();
+        await userEvent.click(infoCheckbox);
+        expect(infoCheckbox.checked).toBe(true);
+
+        await userEvent.selectOptions(bronSelect, 'lokaal');
+        const infoLokaal = screen.getByLabelText(/Objectinformatie bij klik inschakelen/i) as HTMLInputElement;
+        expect(infoLokaal.checked).toBe(true);
+
+        await userEvent.selectOptions(bronSelect, 'GeoJSON');
+        expect(screen.queryByLabelText(/Objectinformatie bij klik/i)).not.toBeInTheDocument();
+
+        await userEvent.selectOptions(bronSelect, 'WFS');
+        const infoNaGeoJson = screen.getByLabelText(/Objectinformatie bij klik inschakelen/i) as HTMLInputElement;
+        expect(infoNaGeoJson.checked).toBe(false);
+    });
 });
