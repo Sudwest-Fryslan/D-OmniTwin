@@ -1,36 +1,9 @@
 -- V057: Klimaat Kompas harmoniseren met 7 vaste thema's, 10 SWF-indicatoren + 2 RIVM-indicatoren en sluitende A-E drempels (#501).
--- Idempotent: veilig op zowel een verse database als een bestaande installatie.
+-- Idempotent en veilig op een lege database vóór load_sample.py (zelfde guard als V051).
 
--- 1. Vijf ontbrekende klimaat-indicatordefinities toevoegen (metadata, geen meetwaarden)
-INSERT INTO public.indicatoren (uuid, naam, eenheid, categorie, interpretatie_logica, polariteit, bron, is_actief)
-VALUES
-    ('c4e1b3bb-e4ce-4cd0-bd52-219f4a9f5df3', 'Waterdiepte op straat', 'cm', 'Klimaat', '-/+', 'lager_is_beter', 'SWF-gebiedsmonitor (interne bron)', true),
-    ('fdb4c11b-60ca-4ea1-86b8-6855a83344ee', 'Gevoelstemperatuur', '°C', 'Klimaat', '-/+', 'lager_is_beter', 'SWF-gebiedsmonitor (interne bron)', true),
-    ('66ee35d7-8046-470a-8e99-efce744cb97d', 'Aandeel bladerdek per buurt', '%', 'Klimaat', 'pos_is_pos', 'hoger_is_beter', 'SWF-gebiedsmonitor (interne bron)', true),
-    ('b334ce1d-3420-4863-9c10-af8f238dfd6c', 'GLG - kleiweide', 'cm-mv', 'Klimaat', '-/+', 'lager_is_beter', 'SWF-gebiedsmonitor (interne bron)', true),
-    ('8a921563-e6e3-45e4-a8e3-5c890c619956', 'GLG - veenweide', 'cm-mv', 'Klimaat', '-/+', 'lager_is_beter', 'SWF-gebiedsmonitor (interne bron)', true)
-ON CONFLICT (uuid) DO NOTHING;
-
--- 2. Drempelgaten dichten in public.indicator_labels (#501)
-UPDATE public.indicator_labels
-SET bovengrens = 25,
-    opmerking = 'Gat 20-25 cm gedicht naar 15-25 cm voor aansluiting op E (#501)',
-    bijgewerkt = now()
-WHERE indicator_uuid = '89b6274f-9372-4784-8ba3-924b6c7e4d7d'
-  AND label = 'D'
-  AND bovengrens = 20;
-
-UPDATE public.indicator_labels
-SET ondergrens = NULL,
-    opmerking = 'A = comfortabel (< 23 °C, gat < 18 °C gedicht #501)',
-    bijgewerkt = now()
-WHERE indicator_uuid = 'fdb4c11b-60ca-4ea1-86b8-6855a83344ee'
-  AND label = 'A'
-  AND ondergrens = 18;
-
--- 3. Klimaat Kompas profiel harmoniseren (7 thema's onder kwadrant Klimaat, zonder lege weestakken)
 DO $$
 DECLARE
+    v_color_schema_id integer;
     v_config_id integer;
     v_titel_id integer;
     v_thema_id integer;
@@ -48,6 +21,52 @@ DECLARE
     v_idx integer;
     v_koppelingen record;
 BEGIN
+    SELECT id INTO v_color_schema_id
+    FROM public.color_schemas
+    WHERE id = 1
+    LIMIT 1;
+
+    IF v_color_schema_id IS NULL THEN
+        SELECT id INTO v_color_schema_id
+        FROM public.color_schemas
+        ORDER BY id
+        LIMIT 1;
+    END IF;
+
+    -- Op een verse installatie draaien migraties vóór load_sample.py (stuurdata_seed.sql);
+    -- dan vult load_sample.py daarna color_schemas, indicatoren.csv, kompasprofiel_klimaat.json en indicator_labels_*.json.
+    IF v_color_schema_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    -- 1. Vijf ontbrekende klimaat-indicatordefinities toevoegen (metadata, geen meetwaarden)
+    INSERT INTO public.indicatoren (uuid, naam, eenheid, categorie, interpretatie_logica, polariteit, color_schema_id, bron, is_actief)
+    VALUES
+        ('c4e1b3bb-e4ce-4cd0-bd52-219f4a9f5df3', 'Waterdiepte op straat', 'cm', 'Klimaat', '-/+', 'lager_is_beter', v_color_schema_id, 'SWF-gebiedsmonitor (interne bron)', true),
+        ('fdb4c11b-60ca-4ea1-86b8-6855a83344ee', 'Gevoelstemperatuur', '°C', 'Klimaat', '-/+', 'lager_is_beter', v_color_schema_id, 'SWF-gebiedsmonitor (interne bron)', true),
+        ('66ee35d7-8046-470a-8e99-efce744cb97d', 'Aandeel bladerdek per buurt', '%', 'Klimaat', 'pos_is_pos', 'hoger_is_beter', v_color_schema_id, 'SWF-gebiedsmonitor (interne bron)', true),
+        ('b334ce1d-3420-4863-9c10-af8f238dfd6c', 'GLG - kleiweide', 'cm-mv', 'Klimaat', '-/+', 'lager_is_beter', v_color_schema_id, 'SWF-gebiedsmonitor (interne bron)', true),
+        ('8a921563-e6e3-45e4-a8e3-5c890c619956', 'GLG - veenweide', 'cm-mv', 'Klimaat', '-/+', 'lager_is_beter', v_color_schema_id, 'SWF-gebiedsmonitor (interne bron)', true)
+    ON CONFLICT (uuid) DO NOTHING;
+
+    -- 2. Drempelgaten dichten in public.indicator_labels (#501)
+    UPDATE public.indicator_labels
+    SET bovengrens = 25,
+        opmerking = 'Gat 20-25 cm gedicht naar 15-25 cm voor aansluiting op E (#501)',
+        bijgewerkt = now()
+    WHERE indicator_uuid = '89b6274f-9372-4784-8ba3-924b6c7e4d7d'
+      AND label = 'D'
+      AND bovengrens = 20;
+
+    UPDATE public.indicator_labels
+    SET ondergrens = NULL,
+        opmerking = 'A = comfortabel (< 23 °C, gat < 18 °C gedicht #501)',
+        bijgewerkt = now()
+    WHERE indicator_uuid = 'fdb4c11b-60ca-4ea1-86b8-6855a83344ee'
+      AND label = 'A'
+      AND ondergrens = 18;
+
+    -- 3. Klimaat Kompas profiel harmoniseren (7 thema's onder kwadrant Klimaat, zonder lege weestakken)
     SELECT id INTO v_config_id
     FROM public.kompas_configuraties
     WHERE naam = 'Klimaat Kompas'
