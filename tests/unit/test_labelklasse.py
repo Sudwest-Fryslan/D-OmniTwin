@@ -252,7 +252,16 @@ def test_kompasprofiel_klimaat_stuurdata():
     for i in profiel["indicatoren"]:
         assert {"kwadrant", "thema", "indicator_uuid"} <= set(i)
         assert i["indicator_uuid"] in definities, f"{i['indicator_naam']} ontbreekt in de definities"
-    assert {i["thema"] for i in profiel["indicatoren"]} == {"Hittestress", "Hemelwateroverlast", "Droogte"}
+    assert {i["thema"] for i in profiel["indicatoren"]} == {"Hitte", "Wateroverlast", "Droogte"}
+    assert profiel["themas"] == [
+        "Biodiversiteit",
+        "Bodemdaling",
+        "Droogte",
+        "Hitte",
+        "Overstroming",
+        "Waterkwaliteit",
+        "Wateroverlast",
+    ]
 
 
 def test_migratie_staat_label_ae_toe():

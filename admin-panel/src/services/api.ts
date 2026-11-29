@@ -107,16 +107,46 @@ export const postgrestAPI = {
 
 // Hierarchy
 export const hierarchyAPI = {
-    getTree: (configId: number = 1) =>
-        api.get<HierarchyResponse>('/hierarchie/tree', { params: { config_id: configId } }),
+    getTree: (configId?: number) =>
+        api.get<HierarchyResponse>('/hierarchie/tree', { params: configId ? { config_id: configId } : undefined }),
     getStandaardTree: () =>
         publicApi.get<HierarchyResponse>('/kompas/standaard/hierarchie/tree'),
+};
+
+// Kompasbeheer & A–E Drempels (#501)
+export const kompasAdminAPI = {
+    getProfielen: () =>
+        api.get<{ configuraties: import('../types').KompasProfiel[] }>('/kompas/configuraties'),
+    createProfiel: (data: import('../types').KompasProfielCreate) =>
+        api.post<{ id: number; naam: string; classificatie: string; is_standaard: boolean; is_actief: boolean }>('/kompas/configuraties', data),
+    updateProfiel: (configId: number, data: import('../types').KompasProfielUpdate) =>
+        api.put<{ id: number; status: string }>(`/kompas/configuraties/${configId}`, data),
+    addTitel: (configId: number, data: { naam: string; kleur?: string; volgorde?: number }) =>
+        api.post<{ id: number; naam: string; type: string }>(`/kompas/configuraties/${configId}/titels`, data),
+    addThema: (titelId: number, data: { naam: string; volgorde?: number }) =>
+        api.post<{ id: number; naam: string; type: string }>(`/kompas/titels/${titelId}/themas`, data),
+    addOnderdeel: (themaId: number, data: { naam: string; volgorde?: number }) =>
+        api.post<{ id: number; naam: string; type: string }>(`/kompas/themas/${themaId}/onderdelen`, data),
+    updateKnoop: (niveau: 'titel' | 'thema' | 'onderdeel', knoopId: number, data: { naam?: string; kleur?: string; volgorde?: number }) =>
+        api.put<{ id: number; niveau: string; status: string }>(`/kompas/knopen/${niveau}/${knoopId}`, data),
+    deleteKnoop: (niveau: 'titel' | 'thema' | 'onderdeel', knoopId: number) =>
+        api.delete<{ id: number; niveau: string; status: string }>(`/kompas/knopen/${niveau}/${knoopId}`),
+    koppelIndicator: (onderdeelId: number, data: { indicator_uuid: string; weging?: number; is_actueel?: boolean }) =>
+        api.post<{ config_id: number; onderdeel_id: number; indicator_uuid: string; naam: string; status: string }>(`/kompas/onderdelen/${onderdeelId}/indicatoren`, data),
+    ontkoppelIndicator: (onderdeelId: number, indicatorUuid: string) =>
+        api.delete<{ onderdeel_id: number; indicator_uuid: string; status: string }>(`/kompas/koppelingen/${onderdeelId}/${indicatorUuid}`),
+    getIndicatorLabels: (indicatorUuid: string) =>
+        api.get<import('../types').IndicatorLabelsResponse>(`/kompas/indicatoren/${indicatorUuid}/labels`),
+    saveIndicatorLabels: (indicatorUuid: string, data: { labels: import('../types').LabelBand[]; bron?: string | null; opmerking?: string | null }) =>
+        api.put<{ indicator_uuid: string; status: string; waarschuwingen: string[] }>(`/kompas/indicatoren/${indicatorUuid}/labels`, data),
+    deleteIndicatorLabels: (indicatorUuid: string) =>
+        api.delete<{ indicator_uuid: string; status: string }>(`/kompas/indicatoren/${indicatorUuid}/labels`),
 };
 
 // Dashboard
 export const dashboardAPI = {
     getStats: () => api.get<DashboardStats>('/dashboard/stats'),
-    getQuadrants: (configId: number = 1) => api.get<QuadrantCoverage[]>('/dashboard/quadrants', { params: { config_id: configId } }),
+    getQuadrants: (configId?: number) => api.get<QuadrantCoverage[]>('/dashboard/quadrants', { params: configId ? { config_id: configId } : undefined }),
     getIndicators: (params?: { search?: string; sort?: string; direction?: string; filter_status?: string; limit?: number; offset?: number }) =>
         api.get<DashboardIndicatorsResponse>('/dashboard/indicators', { params }),
     getExport: () => api.get('/dashboard/export', { responseType: 'blob' })

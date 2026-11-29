@@ -67,3 +67,8 @@ fba5fd33-969f-585f-8701-4f3fdd03f954,Voldoet aan de alcoholrichtlijn,%,Gezondhei
 59f321e9-73c6-5f4d-b5ea-b8985f87c209,Afgelopen 4 jaar voortdurend werkzaam,%,,pos_is_pos,"CBS: Sociaal-economische status; scores per wijk en buurt (StatLine 86092NED)"
 d9efc4e5-bd32-522d-a6fb-cca1c88eeb92,Afgelopen 4 jaar niet voortdurend werkzaam,%,,N/A,"CBS: Sociaal-economische status; scores per wijk en buurt (StatLine 86092NED)"
 d2c0086f-8c3a-5442-80fd-5bb86674b50a,Afgelopen 4 jaar niet werkzaam,%,,-/+,"CBS: Sociaal-economische status; scores per wijk en buurt (StatLine 86092NED)"
+c4e1b3bb-e4ce-4cd0-bd52-219f4a9f5df3,Waterdiepte op straat,cm,Klimaat,-/+,SWF-gebiedsmonitor (interne bron)
+fdb4c11b-60ca-4ea1-86b8-6855a83344ee,Gevoelstemperatuur,°C,Klimaat,-/+,SWF-gebiedsmonitor (interne bron)
+66ee35d7-8046-470a-8e99-efce744cb97d,Aandeel bladerdek per buurt,%,Klimaat,pos_is_pos,SWF-gebiedsmonitor (interne bron)
+b334ce1d-3420-4863-9c10-af8f238dfd6c,GLG - kleiweide,cm-mv,Klimaat,-/+,SWF-gebiedsmonitor (interne bron)
+8a921563-e6e3-45e4-a8e3-5c890c619956,GLG - veenweide,cm-mv,Klimaat,-/+,SWF-gebiedsmonitor (interne bron)

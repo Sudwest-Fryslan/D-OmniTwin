@@ -475,6 +475,26 @@ def import_kompasprofielen(conn, bestanden=None):
         if cur.fetchone()[0] > 0:
             print(f"   ℹ️  Kompasprofiel '{profiel['profiel']}' is al ingericht, niet overschreven.")
             continue
+        if profiel.get("themas"):
+            kwadrant_naam = profiel.get("kwadrant") or "Klimaat"
+            cur.execute("SELECT id FROM kompas_titels WHERE naam = %s AND config_id = %s", (kwadrant_naam, config_id))
+            titel_row = cur.fetchone()
+            if not titel_row:
+                cur.execute(
+                    "INSERT INTO kompas_titels (naam, config_id, volgorde) VALUES (%s, %s, 0) RETURNING id",
+                    (kwadrant_naam, config_id),
+                )
+                titel_row = cur.fetchone()
+            for idx_thema, thema_naam in enumerate(profiel["themas"], start=1):
+                cur.execute(
+                    "SELECT id FROM kompas_themas WHERE naam = %s AND titel_id = %s",
+                    (thema_naam, titel_row[0]),
+                )
+                if not cur.fetchone():
+                    cur.execute(
+                        "INSERT INTO kompas_themas (naam, titel_id, volgorde) VALUES (%s, %s, %s)",
+                        (thema_naam, titel_row[0], idx_thema),
+                    )
         gekoppeld, overgeslagen = 0, []
         for volgorde, ind in enumerate(profiel["indicatoren"]):
             cur.execute("SELECT 1 FROM indicatoren WHERE uuid = %s", (ind["indicator_uuid"],))

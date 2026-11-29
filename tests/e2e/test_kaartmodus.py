@@ -154,7 +154,7 @@ def test_tc_02_003_klimaat_kompas_labels(app_page):
         ".map(d => [d.data.type, d.data.name, d.data.label])"
     )
     themas = {naam for soort, naam, _ in labels if soort == "thema"}
-    assert "Hittestress" in themas, labels
+    assert "Hitte" in themas, labels
     assert any(soort == "indicator" for soort, _, _ in labels), labels
     assert all(lbl in ("A", "B", "C", "D", "E") for _, _, lbl in labels)
     # het label staat ook als letter in het zonnediagram ('B · Hittestress')

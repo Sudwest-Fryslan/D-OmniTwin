@@ -614,19 +614,19 @@ def get_ontologie_validatiestatus(
 # ============================================================================
 @router.get("/hierarchie/tree")
 def get_hierarchy_tree(
-    config_id: int = 1,
+    config_id: int | None = None,
     db: Session = Depends(get_db),
 ):
-    """Get full hierarchy tree for visualization."""
     """Get full hierarchy tree for visualization."""
     from omnitwin.services.kompas_service import KompasService
 
     service = KompasService(db)
+    doel_config_id = config_id if config_id is not None else service.get_standaard_config_id()
     # Reuse the robust logic from KompasService which includes Titels (Quadrants)
-    hierarchy_data = service.get_hierarchie(config_id)
+    hierarchy_data = service.get_hierarchie(doel_config_id)
 
     if not hierarchy_data or "hierarchie" not in hierarchy_data:
-        raise HTTPException(404, f"Cluster configuration {config_id} not found")
+        raise HTTPException(404, f"Cluster configuration {doel_config_id} not found")
 
     # The service returns a Root node with children (Titels)
     root_node = hierarchy_data["hierarchie"]
@@ -639,6 +639,7 @@ def get_hierarchy_tree(
 
         new_node = {
             "id": node_id,
+            "db_id": node.get("db_id"),
             "naam": node.get("name", "Naamloos"),  # Frontend expects 'naam'
             "type": node.get("type", "unknown"),
             "children": [],
@@ -672,7 +673,7 @@ def get_hierarchy_tree(
         "indicatoren": hierarchy_data.get("total_indicators", 0),
     }
 
-    return {"config_id": config_id, "tree": tree, "stats": stats}
+    return {"config_id": doel_config_id, "tree": tree, "stats": stats}
 
 
 # ============================================================================

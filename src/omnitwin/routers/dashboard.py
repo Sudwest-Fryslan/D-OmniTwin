@@ -129,6 +129,10 @@ def get_dashboard_indicators(
 ):
     """Get detailed list of indicators with status for the dashboard."""
 
+    from omnitwin.services.kompas_service import KompasService
+
+    standaard_config_id = KompasService(db).get_standaard_config_id()
+
     # Base query
     query_str = """
         SELECT
@@ -153,13 +157,13 @@ def get_dashboard_indicators(
             NULL as sparkline -- Placeholder, populated later if needed or via separate query for perf
 
         FROM indicatoren i
-        LEFT JOIN v_kompas_hierarchie vkh ON i.uuid = vkh.indicator_uuid AND vkh.config_id = 1
+        LEFT JOIN v_kompas_hierarchie vkh ON i.uuid = vkh.indicator_uuid AND vkh.config_id = :standaard_config_id
         LEFT JOIN gebied_data gd ON i.uuid = gd.indicator_uuid
              AND COALESCE(gd.scenario_id, 'current') = 'current'
     """
 
     wheres = ["1=1"]
-    params = {"limit": limit, "offset": offset}
+    params = {"limit": limit, "offset": offset, "standaard_config_id": standaard_config_id}
 
     if search:
         wheres.append("(i.naam ILIKE :search OR i.omschrijving ILIKE :search)")
@@ -271,6 +275,10 @@ def export_dashboard_data(
     from fastapi.responses import StreamingResponse
 
     # 1. Fetch ALL data (no pagination)
+    from omnitwin.services.kompas_service import KompasService
+
+    standaard_config_id = KompasService(db).get_standaard_config_id()
+
     query_str = """
         SELECT
             i.naam,
@@ -283,14 +291,14 @@ def export_dashboard_data(
             MAX(gd.updated_at) as last_updated,
             MAX(gd.jaar) as last_year
         FROM indicatoren i
-        LEFT JOIN v_kompas_hierarchie vkh ON i.uuid = vkh.indicator_uuid AND vkh.config_id = 1
+        LEFT JOIN v_kompas_hierarchie vkh ON i.uuid = vkh.indicator_uuid AND vkh.config_id = :standaard_config_id
         LEFT JOIN gebied_data gd ON i.uuid = gd.indicator_uuid
              AND COALESCE(gd.scenario_id, 'current') = 'current'
         GROUP BY i.uuid, i.naam, i.code, i.score_type, vkh.titel_naam, i.bron, i.eenheid
         ORDER BY i.naam ASC
     """
 
-    result = db.execute(text(query_str))
+    result = db.execute(text(query_str), {"standaard_config_id": standaard_config_id})
     rows = result.fetchall()
 
     # 2. Generate CSV

@@ -241,11 +241,15 @@ class KompasVisualization {
             return `<span class="option-emoji">${escapeHtml(config.icoon)}</span>`;
         };
 
+        this.configClassificaties = new Map();
+
         // Populate Options
         data.configuraties.forEach(config => {
+            this.configClassificaties.set(String(config.id), config.classificatie || 'zscore');
             const optionDiv = document.createElement('div');
             optionDiv.className = 'custom-option';
             optionDiv.dataset.value = config.id;
+            optionDiv.dataset.classificatie = config.classificatie || 'zscore';
             // Toetsenbordbediening (WCAG 2.1.1); Enter/Spatie via globale handler in app.js
             optionDiv.setAttribute('role', 'button');
             optionDiv.tabIndex = 0;

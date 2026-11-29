@@ -181,7 +181,15 @@ def test_klimaat_kompas_labels_en_themalabel(klimaat_id, hitte_eiland):
     kleur_van = {k["label"]: k["kleur"] for k in d["klassen_legenda"]}
 
     thema_namen = {n["name"] for n in knopen(d["hierarchie"]) if n.get("type") == "thema"}
-    assert {"Hittestress", "Hemelwateroverlast", "Droogte"} <= thema_namen
+    assert {
+        "Biodiversiteit",
+        "Bodemdaling",
+        "Droogte",
+        "Hitte",
+        "Overstroming",
+        "Waterkwaliteit",
+        "Wateroverlast",
+    } <= thema_namen
 
     indicatoren = {n["uuid"]: n for n in knopen(d["hierarchie"]) if n.get("type") == "indicator"}
     ref, per_gebied = hitte_eiland
@@ -199,11 +207,11 @@ def test_klimaat_kompas_labels_en_themalabel(klimaat_id, hitte_eiland):
             assert min(onder) <= n["klasse"] <= max(onder)
 
     # themalabel = gewogen gemiddelde van de indicatorscores (gewicht: gebieden in de referentie)
-    hittestress = next(n for n in knopen(d["hierarchie"]) if n.get("type") == "thema" and n["name"] == "Hittestress")
-    met_label = [i for i in knopen(hittestress) if i.get("type") == "indicator" and i.get("klasse")]
+    hitte = next(n for n in knopen(d["hierarchie"]) if n.get("type") == "thema" and n["name"] == "Hitte")
+    met_label = [i for i in knopen(hitte) if i.get("type") == "indicator" and i.get("klasse")]
     assert met_label
     if len({i["klasse"] for i in met_label}) == 1:
-        assert hittestress["label"] == met_label[0]["label"]
+        assert hitte["label"] == met_label[0]["label"]
 
 
 def test_klimaat_kompas_selectie(klimaat_id, hitte_eiland):

@@ -3,6 +3,7 @@ import { indicatorenAPI, polariteitenAPI, colorSchemasAPI } from '../services/ap
 import { useAdminStore } from '../hooks/useAdminStore';
 import { Search, ChevronLeft, ChevronRight, Edit, Save, X, Loader2, CheckCircle, Bot, Clock, Eye, EyeOff } from 'lucide-react';
 import type { Indicator, IndicatorUpdate, OntologieStatus } from '../types';
+import { LabelDrempelEditor } from '../components/LabelDrempelEditor';
 
 // ── Helper: Status Badge ────────────────────────────────────────────────────
 const OntologieStatusBadge: React.FC<{ status?: OntologieStatus | null }> = ({ status }) => {
@@ -555,6 +556,7 @@ export const IndicatorsPage: React.FC = () => {
                                         </div>
                                     </div>
                                 )}
+                                <LabelDrempelEditor indicatorUuid={selectedIndicator.uuid} />
                             </div>
                         </>
                     ) : (

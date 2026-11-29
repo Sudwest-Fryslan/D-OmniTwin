@@ -198,6 +198,9 @@ from omnitwin.routers import auth
 
 app.include_router(auth.router)
 app.include_router(admin.router)
+from omnitwin.routers import admin_kompas
+
+app.include_router(admin_kompas.router)
 app.include_router(dashboard.router)
 app.include_router(visualisatie.router)
 app.include_router(visualisatie.admin_router)
