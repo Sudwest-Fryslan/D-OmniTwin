@@ -83,12 +83,56 @@ export interface OntologieValidatieStatusResponse {
 
 export interface HierarchyNode {
     id: string;
+    db_id?: number | null;
     naam: string;
-    type: 'thema' | 'onderdeel' | 'indicator';
+    type: 'titel' | 'thema' | 'onderdeel' | 'indicator';
     volgorde?: number;
     uuid?: string;
     score_type?: string;
     children?: HierarchyNode[];
+}
+
+export type KompasClassificatie = 'zscore' | 'percentiel_8' | 'label_ae';
+
+export interface KompasProfiel {
+    id: number;
+    naam: string;
+    beschrijving?: string | null;
+    is_standaard: boolean;
+    is_actief: boolean;
+    icoon: string;
+    classificatie: KompasClassificatie;
+    aantal_titels: number;
+    aantal_themas: number;
+    aantal_onderdelen: number;
+    aantal_indicatoren: number;
+}
+
+export interface KompasProfielCreate {
+    naam: string;
+    beschrijving?: string | null;
+    icoon?: string;
+    classificatie: KompasClassificatie;
+    is_actief?: boolean;
+    is_standaard?: boolean;
+}
+
+export type KompasProfielUpdate = Partial<KompasProfielCreate>;
+
+export interface LabelBand {
+    label: 'A' | 'B' | 'C' | 'D' | 'E';
+    ondergrens: number | null;
+    bovengrens: number | null;
+}
+
+export interface IndicatorLabelsResponse {
+    indicator_uuid: string;
+    naam: string;
+    eenheid?: string | null;
+    heeft_drempels: boolean;
+    bron?: string | null;
+    opmerking?: string | null;
+    labels: LabelBand[];
 }
 
 export interface HierarchyResponse {

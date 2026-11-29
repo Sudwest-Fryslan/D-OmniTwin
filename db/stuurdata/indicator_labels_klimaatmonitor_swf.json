@@ -167,7 +167,7 @@
       "indicator_uuid": "89b6274f-9372-4784-8ba3-924b6c7e4d7d",
       "indicator_naam": "Waterdiepte tegen gevel",
       "eenheid": "cm",
-      "opmerking": "Gat 20-25 cm zoals in de bron: waarden daar krijgen geen label",
+      "opmerking": "Gat 20-25 cm gedicht naar 15-25 cm voor aansluiting op E (#501)",
       "labels": [
         [
           "A",
@@ -187,7 +187,7 @@
         [
           "D",
           15,
-          20
+          25
         ],
         [
           "E",
@@ -264,11 +264,11 @@
       "indicator_uuid": "fdb4c11b-60ca-4ea1-86b8-6855a83344ee",
       "indicator_naam": "Gevoelstemperatuur",
       "eenheid": "°C",
-      "opmerking": "A = comfortabel (18-23 °C); onder 18 °C geen label",
+      "opmerking": "A = comfortabel (< 23 °C, gat < 18 °C gedicht #501)",
       "labels": [
         [
           "A",
-          18,
+          null,
           23
         ],
         [

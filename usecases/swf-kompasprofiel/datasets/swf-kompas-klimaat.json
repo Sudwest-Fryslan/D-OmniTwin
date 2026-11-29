@@ -30,7 +30,7 @@
   "bewerkingen": [
     {
       "constant": {
-        "profiel": "SWF Klimaat",
+        "profiel": "Klimaat Kompas",
         "gebiedstype_id": "29fc9f28-89d9-488b-bf68-2ed176187b21",
         "kwadrant": "Klimaat",
         "classificatie": "label"
@@ -42,6 +42,7 @@
         "gebiedstype_id",
         "kwadrant",
         "thema",
+        "onderdeel",
         "indicator_uuid",
         "indicator_naam",
         "classificatie"
@@ -107,7 +108,7 @@
         },
         {
           "constant": {
-            "profiel": "SWF Klimaat",
+            "profiel": "Klimaat Kompas",
             "kwadrant": "Klimaat",
             "classificatie": "label"
           }

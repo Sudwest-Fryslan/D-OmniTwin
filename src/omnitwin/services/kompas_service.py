@@ -548,19 +548,31 @@ class KompasService:
 
             titel_id = row.titel_id
             if titel_id not in titels:
-                titels[titel_id] = {"name": row.titel_naam, "type": "titel", "color": row.titel_kleur, "children": {}}
+                titels[titel_id] = {
+                    "db_id": titel_id,
+                    "name": row.titel_naam,
+                    "type": "titel",
+                    "color": row.titel_kleur,
+                    "children": {},
+                }
 
             # Group by thema binnen titel
             if row.thema_id:
                 thema_id = row.thema_id
                 if thema_id not in titels[titel_id]["children"]:
-                    titels[titel_id]["children"][thema_id] = {"name": row.thema_naam, "type": "thema", "children": {}}
+                    titels[titel_id]["children"][thema_id] = {
+                        "db_id": thema_id,
+                        "name": row.thema_naam,
+                        "type": "thema",
+                        "children": {},
+                    }
 
                 # Group by onderdeel binnen thema
                 if row.onderdeel_id:
                     onderdeel_id = row.onderdeel_id
                     if onderdeel_id not in titels[titel_id]["children"][thema_id]["children"]:
                         titels[titel_id]["children"][thema_id]["children"][onderdeel_id] = {
+                            "db_id": onderdeel_id,
                             "name": row.onderdeel_naam,
                             "type": "onderdeel",
                             "children": [],
@@ -581,10 +593,16 @@ class KompasService:
         # Convert nested dicts to lists
         root_children = []
         for titel in titels.values():
-            titel_node = {"name": titel["name"], "type": titel["type"], "color": titel["color"], "children": []}
+            titel_node = {
+                "db_id": titel["db_id"],
+                "name": titel["name"],
+                "type": titel["type"],
+                "color": titel["color"],
+                "children": [],
+            }
 
             for thema in titel["children"].values():
-                thema_node = {"name": thema["name"], "type": thema["type"], "children": []}
+                thema_node = {"db_id": thema["db_id"], "name": thema["name"], "type": thema["type"], "children": []}
 
                 for onderdeel in thema["children"].values():
                     # Children zijn al een list van indicators

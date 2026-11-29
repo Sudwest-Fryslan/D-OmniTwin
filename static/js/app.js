@@ -1960,6 +1960,10 @@ function selecteerAanbevolenExterneLagen(lagen, context = {}) {
                 .map(norm)
                 .filter(Boolean)
         );
+        const klimaatThemas = new Set(['biodiversiteit', 'bodemdaling', 'droogte', 'hitte', 'overstroming', 'waterkwaliteit', 'wateroverlast']);
+        if (klimaatThemas.has(norm(actiefThema))) {
+            secundaireSet.add('klimaat');
+        }
         contextLabel = actiefThema;
         lijst.forEach((laag) => {
             if (!laag) return;
@@ -5597,6 +5601,19 @@ function setupEventListeners() {
             if (window.kompasViz) {
                 window.kompasViz.currentConfigId = newConfigId;
                 console.log('🔄 Kompas config changed to:', newConfigId);
+
+                const profielClassificatie = window.kompasViz.configClassificaties?.get(String(newConfigId));
+                if (profielClassificatie === 'label_ae' && state.kaartModus !== 'uit' && state.kaartModus !== 'label') {
+                    setKaartModus('label');
+                    document.querySelectorAll('input[name="kaart-modus"]').forEach((r) => {
+                        r.checked = r.value === 'label';
+                    });
+                } else if (profielClassificatie && profielClassificatie !== 'label_ae' && state.kaartModus === 'label') {
+                    setKaartModus('waarde');
+                    document.querySelectorAll('input[name="kaart-modus"]').forEach((r) => {
+                        r.checked = r.value === 'waarde';
+                    });
+                }
 
                 // If window or dock is open, reload data
                 const dockEl = document.getElementById('rechter-dock');
