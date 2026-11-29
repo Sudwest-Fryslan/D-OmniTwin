@@ -2118,7 +2118,12 @@ function syncWmsInspectieUi() {
     document.querySelectorAll('.externe-laag-inspect-btn[data-laag-inspect-id]').forEach((btn) => {
         const isDeze = actief && String(btn.dataset.laagInspectId) === actiefId;
         btn.setAttribute('aria-pressed', isDeze ? 'true' : 'false');
-        btn.textContent = isDeze ? 'ℹ️ Inspectie actief' : 'ℹ️ Inspecteer laag';
+        const naam = btn.dataset.laagNaam || 'WMS-laag';
+        const titel = isDeze
+            ? `Laag-inspectie actief voor ${naam} (klik om te stoppen)`
+            : `Inspecteer objectinformatie op de kaart (${naam})`;
+        btn.title = titel;
+        btn.setAttribute('aria-label', titel);
     });
 
     const balk = document.getElementById('wms-inspectie-balk');
@@ -2127,7 +2132,7 @@ function syncWmsInspectieUi() {
         balk.hidden = !actief;
         if (actief && tekst) {
             const naam = laag?.naam || 'WMS-laag';
-            tekst.textContent = `Laag-inspectie actief: ${naam} — klik op de kaart`;
+            tekst.textContent = `Inspectie: ${naam}`;
         }
     }
 }
@@ -2368,6 +2373,10 @@ function syncExterneLaagCheckboxes(laagId, checked, disabled = null) {
             }
         }
     });
+    sectie.querySelectorAll('.externe-laag-inspect-btn[data-laag-inspect-id]').forEach((btn) => {
+        if (String(btn.dataset?.laagInspectId ?? '') !== doelId) return;
+        btn.hidden = !checked;
+    });
 }
 
 window.syncExterneLaagCheckboxes = syncExterneLaagCheckboxes;
@@ -2395,6 +2404,42 @@ function maakAanbevolenIconSvg() {
     svg.appendChild(p1);
     svg.appendChild(p2);
     svg.appendChild(p3);
+    return svg;
+}
+
+/**
+ * Maakt het crosshair-icoon voor de WMS GetFeatureInfo-knop op de laagrij (#560).
+ */
+function maakInspectieIconSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const c = document.createElementNS(ns, 'circle');
+    c.setAttribute('cx', '12');
+    c.setAttribute('cy', '12');
+    c.setAttribute('r', '9');
+    svg.appendChild(c);
+    [
+        ['22', '12', '18', '12'],
+        ['6', '12', '2', '12'],
+        ['12', '6', '12', '2'],
+        ['12', '22', '12', '18'],
+    ].forEach(([x1, y1, x2, y2]) => {
+        const line = document.createElementNS(ns, 'line');
+        line.setAttribute('x1', x1);
+        line.setAttribute('y1', y1);
+        line.setAttribute('x2', x2);
+        line.setAttribute('y2', y2);
+        svg.appendChild(line);
+    });
     return svg;
 }
 
@@ -2439,6 +2484,28 @@ function renderExterneLaagRij(laag, targetContainer, rootContainer, opts = {}) {
     label.appendChild(labelText);
     if (laag.toegang === 'intern') label.appendChild(internLabel());
     item.appendChild(label);
+
+    if (isWms && laag.info_actief) {
+        const inspectBtn = document.createElement('button');
+        inspectBtn.type = 'button';
+        inspectBtn.className = 'layer-info-btn externe-laag-inspect-btn';
+        inspectBtn.dataset.laagInspectId = String(laag.id);
+        inspectBtn.dataset.laagNaam = String(laag.naam || '');
+        const isActief = String(state.wmsInspectieLaagId) === String(laag.id);
+        inspectBtn.hidden = !checkbox.checked;
+        inspectBtn.setAttribute('aria-pressed', isActief ? 'true' : 'false');
+        const titel = isActief
+            ? `Laag-inspectie actief voor ${laag.naam} (klik om te stoppen)`
+            : `Inspecteer objectinformatie op de kaart (${laag.naam})`;
+        inspectBtn.title = titel;
+        inspectBtn.setAttribute('aria-label', titel);
+        inspectBtn.appendChild(maakInspectieIconSvg());
+        inspectBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleWmsInspectie(laag.id, inspectBtn);
+        });
+        item.appendChild(inspectBtn);
+    }
 
     let descDiv = null;
     if (laag.beschrijving) {
@@ -2530,19 +2597,6 @@ function renderExterneLaagRij(laag, targetContainer, rootContainer, opts = {}) {
         legendaBox.appendChild(legendImg);
         legendaBox.appendChild(legendLeeg);
         detailsDiv.appendChild(legendaBox);
-
-        if (laag.info_actief) {
-            const inspectBtn = document.createElement('button');
-            inspectBtn.type = 'button';
-            inspectBtn.className = 'externe-laag-inspect-btn';
-            inspectBtn.dataset.laagInspectId = String(laag.id);
-            const isActief = String(state.wmsInspectieLaagId) === String(laag.id);
-            inspectBtn.setAttribute('aria-pressed', isActief ? 'true' : 'false');
-            inspectBtn.textContent = isActief ? 'ℹ️ Inspectie actief' : 'ℹ️ Inspecteer laag';
-            inspectBtn.title = `Objectinformatie opvragen bij klik op ${laag.naam}`;
-            inspectBtn.addEventListener('click', () => toggleWmsInspectie(laag.id, inspectBtn));
-            detailsDiv.appendChild(inspectBtn);
-        }
     }
 
     targetContainer.appendChild(item);
@@ -4480,7 +4534,8 @@ function updateSelectionUI() {
                 </button>
                 <button type="button" id="selection-clear-btn" class="selection-badge-btn selection-badge-clear"
                         aria-label="Selectie wissen" title="Selectie wissen">✕</button>`;
-            document.body.appendChild(badge);
+            const dockHost = document.getElementById('kaart-onderste-dock') || document.body;
+            dockHost.appendChild(badge);
 
             document.getElementById('selection-clear-btn').addEventListener('click', () => {
                 clearGebiedSelection();
