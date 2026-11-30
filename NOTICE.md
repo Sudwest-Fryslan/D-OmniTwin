@@ -1,5 +1,7 @@
 # 🔔 Third-Party Notices - D-OmniTwin
 
+Copyright © 2026 Gemeente Súdwest-Fryslân
+
 Dit bestand bevat de vermeldingen van de belangrijkste bibliotheken en frameworks die worden gebruikt in de D-OmniTwin applicatie, conform de vereisten van de EUPL 1.2 licentie.
 
 ## 🐍 Backend (Python)

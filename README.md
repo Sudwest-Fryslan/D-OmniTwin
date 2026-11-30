@@ -14,6 +14,10 @@ De actuele versie staat in [`VERSION`](./VERSION), de wijzigingen in de [CHANGEL
 
 Vereist: [Docker](https://www.docker.com/) met Docker Compose v2. Met de kant-en-klare images van Docker Hub wordt er niets gebouwd:
 
+- Backend: https://hub.docker.com/r/sudwestfryslan/d-omnitwin
+- Web (viewer en beheeromgeving): https://hub.docker.com/r/sudwestfryslan/d-omnitwin-web
+- Database (PostgreSQL, PostGIS, pgvector): https://hub.docker.com/r/sudwestfryslan/d-omnitwin-db
+
 ```bash
 git clone https://github.com/Sudwest-Fryslan/D-OmniTwin.git && cd D-OmniTwin
 cp .env.example .env
