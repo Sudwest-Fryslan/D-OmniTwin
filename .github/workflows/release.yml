@@ -7,6 +7,8 @@ name: Release-images naar Docker Hub
 #   sudwestfryslan/d-omnitwin-web  bestanden van viewer en beheeromgeving, nginx (web.Dockerfile, #408)
 # Tags: <versie>, <major>.<minor> en latest (alleen bij een gewone release, niet bij
 # een pre-release). Vereist de repository-secrets DOCKERHUB_USERNAME en DOCKERHUB_TOKEN.
+# Voegt per image een OCI SBOM-attestatie toe en publiceert een CycloneDX- en SPDX-SBOM
+# als GitHub Release-assets (#549).
 on:
   release:
     types: [published]
@@ -97,6 +99,7 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
+          sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.naam }}
@@ -106,3 +109,63 @@ jobs:
         run: |
           echo "### ${{ matrix.naam }}" >> "$GITHUB_STEP_SUMMARY"
           echo '${{ steps.meta.outputs.tags }}' | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+
+  sbom:
+    name: Publiceer SBOM (CycloneDX & SPDX)
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Werkmap vrijgeven (bestanden die containers als root schreven)
+        run: docker run --rm -v "$GITHUB_WORKSPACE":/w alpine chown -R "$(id -u):$(id -g)" /w
+
+      - name: Checkout ${{ env.TAG }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Controleer versie
+        run: |
+          versie="$(tr -d '[:space:]' < VERSION)"
+          if [ "v${versie}" != "${TAG%%-*}" ] && [ "v${versie}" != "$TAG" ]; then
+            echo "::error::Tag ${TAG} past niet bij VERSION ${versie}."
+            exit 1
+          fi
+          echo "VERSIE=${versie}" >> "$GITHUB_ENV"
+
+      - name: Genereer SBOM (CycloneDX en SPDX)
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom-src/admin-panel"
+          cp requirements.lock "$RUNNER_TEMP/sbom-src/requirements.txt"
+          cp admin-panel/package-lock.json "$RUNNER_TEMP/sbom-src/admin-panel/package-lock.json"
+          docker run --rm -v "$RUNNER_TEMP/sbom-src:/src:ro" anchore/syft:v1.57.2 dir:/src \
+            --source-name d-omnitwin --source-version "$VERSIE" -o cyclonedx-json=/dev/stdout \
+            > "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.cdx.json"
+          docker run --rm -v "$RUNNER_TEMP/sbom-src:/src:ro" anchore/syft:v1.57.2 dir:/src \
+            --source-name d-omnitwin --source-version "$VERSIE" -o spdx-json=/dev/stdout \
+            > "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.spdx.json"
+
+      - name: Upload SBOM als release-asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$TAG" \
+            "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.cdx.json" \
+            "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.spdx.json" \
+            --clobber
+
+      - name: Samenvatting
+        run: |
+          python3 -c '
+          import json, os
+          tag = os.environ["TAG"]
+          tmp = os.environ["RUNNER_TEMP"]
+          cdx = json.load(open(f"{tmp}/d-omnitwin-{tag}-sbom.cdx.json"))
+          spdx = json.load(open(f"{tmp}/d-omnitwin-{tag}-sbom.spdx.json"))
+          print("### SBOM gepubliceerd")
+          print(f"- d-omnitwin-{tag}-sbom.cdx.json ({len(cdx.get(\"components\", []))} componenten)")
+          print(f"- d-omnitwin-{tag}-sbom.spdx.json ({len(spdx.get(\"packages\", []))} pakketten)")
+          ' >> "$GITHUB_STEP_SUMMARY"

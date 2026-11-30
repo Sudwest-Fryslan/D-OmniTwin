@@ -4,6 +4,8 @@ __pycache__/
 *.pyo
 *.pyd
 .Python
+.coverage
+coverage.xml
 env/
 venv/
 .venv

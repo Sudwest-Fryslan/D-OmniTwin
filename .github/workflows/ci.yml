@@ -4,9 +4,10 @@
 # docs/9-beheer/releasebeleid.md) en bij elke PR daarnaartoe (#202). Een push op
 # een feature-branch draait niets; de PR wel, dus niets draait dubbel.
 #
-# Jobs: lint (ruff, #129), unittests, Docker-build, integratie- en e2e-tests tegen een verse
-# compose-stack (#62), admin-panel (typecheck, lint, test, build; #202) en
-# validatie van publiccode.yml (#56) en schemacheck van de Kubernetes-manifests (#406).
+# Jobs: lint (ruff, #129), unittests met coverage-rapport, API Design Rules (Spectral,
+# #549), Docker-build, integratie- en e2e-tests tegen een verse compose-stack (#62),
+# admin-panel (typecheck, lint, test, build; #202) en validatie van publiccode.yml (#56)
+# en schemacheck van de Kubernetes-manifests (#406).
 #
 # Nog niet: Docker Hub push (semver-tags, #27).
 #
@@ -70,7 +71,26 @@ jobs:
         run: pip install -e . --no-deps
 
       - name: Run unit tests
-        run: pytest -m unit -v --tb=short
+        run: pytest -m unit -v --tb=short --cov=omnitwin --cov-report=term:skip-covered --cov-report=xml:coverage.xml
+
+      - name: Coverage-overzicht in samenvatting
+        if: matrix.python-version == '3.12'
+        run: |
+          {
+            echo "### Python unit-test coverage (omnitwin)"
+            echo ""
+            echo '```'
+            python -m coverage report --skip-covered
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage-rapport
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-python-3.12
+          path: coverage.xml
+          retention-days: 30
 
   # ──────────────────────────────────────────────
   # Lint (ruff, #129): `ruff check .` met de config en baseline uit pyproject.toml,
@@ -395,3 +415,31 @@ jobs:
         # Overlay uit deploy/voorbeeld-configrepo met deploy/kubernetes als gevendorde base:
         # kustomize build, kubeconform en de inhoud (haproxy, cert-manager, geen Secret of Namespace)
         run: bash scripts/ci/k8s-voorbeeld-configrepo.sh controleer
+
+  # ──────────────────────────────────────────────
+  # Job 7: API Design Rules (NL GOV ADR 2.1 via Spectral, #549)
+  # Faalt alleen op errors; bewuste compat-waarschuwingen staan in docs/api/laden/README.md.
+  # ──────────────────────────────────────────────
+  api-design-rules:
+    name: API Design Rules (Spectral)
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+
+    steps:
+      - name: Werkmap vrijgeven (bestanden die containers als root schreven)
+        # Eigen runner: een vorige run kan root-bestanden achterlaten (tests/e2e/artifacts)
+        run: docker run --rm -v "$GITHUB_WORKSPACE":/w alpine chown -R "$(id -u):$(id -g)" /w
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Lint OpenAPI-specificaties (NL GOV ADR 2.1)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          specs=(docs/api/*/openapi.yaml)
+          if [ "${#specs[@]}" -eq 0 ]; then
+            echo "::error::Geen OpenAPI-specificaties gevonden onder docs/api/*/openapi.yaml"
+            exit 1
+          fi
+          docker run --rm -v "$PWD:/w" -w /w stoplight/spectral:6 lint --fail-severity=error -r docs/api/.spectral.yaml "${specs[@]}"
