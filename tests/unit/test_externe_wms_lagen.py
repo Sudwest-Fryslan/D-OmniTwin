@@ -516,9 +516,7 @@ def test_ssrf_blokkeert_single_label_poort_en_userinfo():
         ExterneKaartlaagCreate(naam="HTTP 80", bron_type="WFS", url="http://geo.example.org:80/wfs", typename="x")
         is not None
     )
-    assert (
-        ExterneKaartlaagCreate(naam="Lokaal", bron_type="lokaal", url="Deelgebieden_omgevingsvisie.gpkg") is not None
-    )
+    assert ExterneKaartlaagCreate(naam="Lokaal", bron_type="lokaal", url="Deelgebieden_omgevingsvisie.gpkg") is not None
 
 
 def test_ssrf_dns_resolutie_en_admin_validatie(monkeypatch):
@@ -590,7 +588,10 @@ def test_ssrf_dns_resolutie_en_admin_validatie(monkeypatch):
 
         # Proxy WFS + WMS blokkeren zonder dat er HTTP-verkeer plaatsvindt
         assert _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/81/features").status_code == 400
-        assert _maak_client(_NepWmsDb(wms_rij)).get("/api/externe-lagen/82/wms?request=GetLegendGraphic").status_code == 400
+        assert (
+            _maak_client(_NepWmsDb(wms_rij)).get("/api/externe-lagen/82/wms?request=GetLegendGraphic").status_code
+            == 400
+        )
 
         # Admin POST en PUT weigeren de host zonder DB-mutatie
         admin_db = _AdminTestDb("WMS", "https://geo.example.org/wms")
