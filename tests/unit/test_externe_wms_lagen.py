@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from omnitwin import oidc, toegang
 from omnitwin.database import get_db
 from omnitwin.laden import beheer
 from omnitwin.routers import externe_lagen as el_router
+from omnitwin.routers.auth import vereis_admin
 from omnitwin.routers.externe_lagen import ExterneKaartlaagCreate, ExterneKaartlaagUpdate
 
 pytestmark = pytest.mark.unit
@@ -83,6 +85,21 @@ class _BeheerCursor:
         return self._rij
 
 
+@pytest.fixture(autouse=True)
+def _reset_caches_en_stub_dns(monkeypatch):
+    """Maak unit-tests offline en deterministisch voor bekende voorbeeldhosts (#574)."""
+    el_router._wms_legend_cache.clear()
+    el_router._wfs_cache.clear()
+    el_router._redirect_log_tijden.clear()
+
+    def _fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in ("geo.example.org", "example.org", "service.pdok.nl"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+        raise socket.gaierror(f"Onbekende test-host: {host}")
+
+    monkeypatch.setattr(el_router.socket, "getaddrinfo", _fake_getaddrinfo)
+
+
 def _maak_client(db_obj, stand: str = toegang.ANONIEM) -> TestClient:
     app = FastAPI()
     oidc.registreer(app)
@@ -101,6 +118,15 @@ def _maak_client(db_obj, stand: str = toegang.ANONIEM) -> TestClient:
         finally:
             toegang.herstel(tok)
 
+    return TestClient(app)
+
+
+def _maak_admin_client(db_obj) -> TestClient:
+    app = FastAPI()
+    oidc.registreer(app)
+    app.include_router(el_router.admin_router)
+    app.dependency_overrides[get_db] = lambda: db_obj
+    app.dependency_overrides[vereis_admin] = lambda: None
     return TestClient(app)
 
 
@@ -224,37 +250,23 @@ def test_wms_proxy_getmap_getlegend_cache_en_features_fallback(monkeypatch):
     """WMS-proxy stuurt GetMap en GetLegendGraphic naar de geconfigureerde bron en cached de legenda."""
     el_router._wms_legend_cache.clear()
     aanroepen: list[tuple[str, dict[str, str]]] = []
+    client_kwargs: list[dict] = []
 
-    class _FakeResp:
-        def __init__(self, content: bytes, ct: str = "image/png", status_code: int = 200):
-            self.content = content
-            self.headers = {"content-type": ct}
-            self.status_code = status_code
+    def _handler(req: httpx.Request) -> httpx.Response:
+        p = dict(req.url.params)
+        aanroepen.append((str(req.url).split("?", 1)[0], p))
+        if p.get("REQUEST") == "GetLegendGraphic":
+            return httpx.Response(200, headers={"content-type": "image/png"}, content=b"PNG-LEGEND")
+        return httpx.Response(200, headers={"content-type": "image/png; charset=utf-8"}, content=b"PNG-TILE")
 
-        def raise_for_status(self):
-            if self.status_code >= 400:
-                raise httpx.HTTPStatusError(
-                    "err", request=httpx.Request("GET", "https://geo.example.org"), response=self
-                )
+    transport = httpx.MockTransport(_handler)
+    orig_client = el_router.httpx.AsyncClient
 
-    class _FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
+    def _fake_client(**kw):
+        client_kwargs.append(dict(kw))
+        return orig_client(transport=transport, **{k: v for k, v in kw.items() if k != "transport"})
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def get(self, url, params=None):
-            p = dict(params or [])
-            aanroepen.append((url, p))
-            if p.get("REQUEST") == "GetLegendGraphic":
-                return _FakeResp(b"PNG-LEGEND", "image/png")
-            return _FakeResp(b"PNG-TILE", "image/png; charset=utf-8")
-
-    monkeypatch.setattr(el_router.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(el_router.httpx, "AsyncClient", _fake_client)
 
     laag_rij = {
         "id": 42,
@@ -276,6 +288,7 @@ def test_wms_proxy_getmap_getlegend_cache_en_features_fallback(monkeypatch):
     assert r_map.status_code == 200
     assert r_map.content == b"PNG-TILE"
     assert r_map.headers["content-type"].startswith("image/png")
+    assert client_kwargs[-1]["follow_redirects"] is False
     url, sent = aanroepen[-1]
     assert url == "https://geo.example.org/geoserver/wms"
     assert sent["map"] == "swf"
@@ -337,27 +350,19 @@ def test_wms_proxy_beveiliging_validatie_en_toegang(monkeypatch):
         assert ssrf_client.get("/api/externe-lagen/7/wms?request=GetLegendGraphic").status_code == 400
 
     # Upstream XML ServiceExceptionReport wordt geweigerd met 502
-    class _XmlResp:
-        content = b"<ServiceExceptionReport/>"
-        headers = {"content-type": "application/vnd.ogc.se_xml"}
-
-        def raise_for_status(self):
-            pass
-
-    class _XmlClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def get(self, url, params=None):
-            return _XmlResp()
-
-    monkeypatch.setattr(el_router.httpx, "AsyncClient", _XmlClient)
+    xml_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            200,
+            headers={"content-type": "application/vnd.ogc.se_xml"},
+            content=b"<ServiceExceptionReport/>",
+        )
+    )
+    orig_client = el_router.httpx.AsyncClient
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=xml_transport, **{k: v for k, v in kw.items() if k != "transport"}),
+    )
     assert client.get("/api/externe-lagen/7/wms?request=GetLegendGraphic").status_code == 502
 
     # Interne WMS-laag zonder rol (#254) geeft 401
@@ -465,3 +470,307 @@ console.log(JSON.stringify({{ bbox, naActief, naOpacity, naUitHidden: details[0]
         "redrawCount": 1,
     }
     assert res["naUitHidden"] is True
+
+
+def test_ssrf_blokkeert_single_label_poort_en_userinfo():
+    """Weigert interne hostnamen zonder domein, afwijkende poorten en userinfo in externe URL's (#574)."""
+    afgewezen = (
+        "http://keycloak/wms",
+        "http://postgrest/wfs",
+        "http://db/wms",
+        "http://svc.cluster.svc/wms",
+        "http://nas.lan/wms",
+        "http://router.home.arpa/wms",
+        "https://geo.example.org:8443/wms",
+        "http://geo.example.org:8080/wms",
+        "https://user:pass@geo.example.org/wms",
+        "ftp://geo.example.org/wms",
+    )
+    for url in afgewezen:
+        with pytest.raises(ValidationError):
+            ExterneKaartlaagCreate(naam="Fout", bron_type="WMS", url=url, typename="x")
+
+        wms_client = _maak_client(
+            _NepWmsDb(
+                {
+                    "id": 91,
+                    "naam": "Onveilige WMS",
+                    "bron_type": "WMS",
+                    "url": url,
+                    "typename": "x",
+                    "srsname": "EPSG:3857",
+                    "versie": "1.3.0",
+                    "wms_stijl": None,
+                    "toegang": "openbaar",
+                }
+            )
+        )
+        assert wms_client.get("/api/externe-lagen/91/wms?request=GetLegendGraphic").status_code == 400
+
+    # Expliciete standaardpoorten (80/443) en lokale bestandsnamen zijn wel toegestaan
+    assert (
+        ExterneKaartlaagCreate(naam="HTTPS 443", bron_type="WMS", url="https://geo.example.org:443/wms", typename="x")
+        is not None
+    )
+    assert (
+        ExterneKaartlaagCreate(naam="HTTP 80", bron_type="WFS", url="http://geo.example.org:80/wfs", typename="x")
+        is not None
+    )
+    assert (
+        ExterneKaartlaagCreate(naam="Lokaal", bron_type="lokaal", url="Deelgebieden_omgevingsvisie.gpkg") is not None
+    )
+
+
+def test_ssrf_dns_resolutie_en_admin_validatie(monkeypatch):
+    """DNS-resolutie naar niet-openbare IP's en DNS-fouten worden fail-closed geblokkeerd op proxy en admin (#574)."""
+    wfs_rij = {
+        "id": 81,
+        "naam": "WFS Test",
+        "bron_type": "WFS",
+        "url": "https://evil.example.org/wfs",
+        "typename": "test:laag",
+        "srsname": "EPSG:4326",
+        "versie": "2.0.0",
+        "filter_type": "alles",
+        "filter_waarde": None,
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+    wms_rij = {
+        **wfs_rij,
+        "id": 82,
+        "naam": "WMS Test",
+        "bron_type": "WMS",
+        "url": "https://evil.example.org/wms",
+        "srsname": "EPSG:3857",
+        "versie": "1.3.0",
+    }
+
+    class _AdminTestDb:
+        def __init__(self, bestaand_type: str = "lokaal", bestaande_url: str = "Deelgebieden.gpkg"):
+            self.bestaand_type = bestaand_type
+            self.bestaande_url = bestaande_url
+            self.inserts = 0
+            self.updates = 0
+
+        def execute(self, stmt, params=None):
+            s = " ".join(str(stmt).split())
+            if s.startswith("SELECT"):
+                return SimpleNamespace(
+                    fetchone=lambda: SimpleNamespace(id=1, bron_type=self.bestaand_type, url=self.bestaande_url)
+                )
+            if s.startswith("INSERT INTO externe_kaartlagen"):
+                self.inserts += 1
+                return SimpleNamespace(fetchone=lambda: (99,))
+            if s.startswith("UPDATE externe_kaartlagen"):
+                self.updates += 1
+                return SimpleNamespace(fetchone=lambda: (1,))
+            raise AssertionError(f"Onverwachte SQL: {s}")
+
+        def commit(self):
+            return None
+
+    for slechte_ips in (
+        ["127.0.0.1"],
+        ["::1"],
+        ["10.0.0.5"],
+        ["172.16.0.2"],
+        ["192.168.1.10"],
+        ["169.254.169.254"],
+        ["fe80::1"],
+        ["100.64.0.1"],
+        ["::ffff:127.0.0.1"],
+        ["93.184.216.34", "10.0.0.5"],
+    ):
+
+        def _slechte_dns(_host, port, *args, _ips=slechte_ips, **kwargs):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 443)) for ip in _ips]
+
+        monkeypatch.setattr(el_router.socket, "getaddrinfo", _slechte_dns)
+
+        # Proxy WFS + WMS blokkeren zonder dat er HTTP-verkeer plaatsvindt
+        assert _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/81/features").status_code == 400
+        assert _maak_client(_NepWmsDb(wms_rij)).get("/api/externe-lagen/82/wms?request=GetLegendGraphic").status_code == 400
+
+        # Admin POST en PUT weigeren de host zonder DB-mutatie
+        admin_db = _AdminTestDb("WMS", "https://geo.example.org/wms")
+        admin_client = _maak_admin_client(admin_db)
+        r_post = admin_client.post(
+            "/api/admin/externe-lagen",
+            json={"naam": "Evil", "bron_type": "WMS", "url": "https://evil.example.org/wms", "typename": "x"},
+        )
+        assert r_post.status_code == 400
+        assert admin_db.inserts == 0
+
+        r_put = admin_client.put("/api/admin/externe-lagen/1", json={"url": "https://evil.example.org/wms"})
+        assert r_put.status_code == 400
+        assert admin_db.updates == 0
+
+    # DNS-fout (gaierror) -> fail-closed 400
+    def _dns_fout(_host, _port, *args, **kwargs):
+        raise socket.gaierror("NXDOMAIN")
+
+    monkeypatch.setattr(el_router.socket, "getaddrinfo", _dns_fout)
+    assert _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/81/features").status_code == 400
+
+    # Admin PUT van 'lokaal' naar 'WMS' zonder geldige HTTP-URL weigert; bestandsnaam op 'lokaal' blijft werken
+    lokaal_db = _AdminTestDb("lokaal", "Deelgebieden.gpkg")
+    lokaal_admin = _maak_admin_client(lokaal_db)
+    assert lokaal_admin.put("/api/admin/externe-lagen/1", json={"bron_type": "WMS"}).status_code == 400
+    assert lokaal_db.updates == 0
+    assert lokaal_admin.put("/api/admin/externe-lagen/1", json={"url": "Andere_kaart.gpkg"}).status_code == 200
+    assert lokaal_db.updates == 1
+
+
+def test_redirect_geblokkeerd_met_kaart_log_en_deduplicatie(monkeypatch):
+    """3xx-redirects worden op WMS en WFS geblokkeerd (502), nooit gevolgd en ontdubbeld gelogd (#574)."""
+    wms_rij = {
+        "id": 71,
+        "naam": "Redirect WMS",
+        "bron_type": "WMS",
+        "url": "https://geo.example.org/wms",
+        "typename": "swf:redirect",
+        "srsname": "EPSG:3857",
+        "versie": "1.3.0",
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+    wfs_rij = {
+        "id": 72,
+        "naam": "Redirect WFS",
+        "bron_type": "WFS",
+        "url": "https://geo.example.org/wfs",
+        "typename": "swf:redirect",
+        "srsname": "EPSG:4326",
+        "versie": "2.0.0",
+        "filter_type": "alles",
+        "filter_waarde": None,
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+
+    log_oproepen: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        el_router.AppLogger,
+        "warning",
+        lambda msg, **kw: log_oproepen.append((msg, kw)),
+    )
+
+    verzoeken: list[str] = []
+
+    def _redirect_handler(req: httpx.Request) -> httpx.Response:
+        verzoeken.append(str(req.url))
+        return httpx.Response(
+            302,
+            headers={"location": "http://user:geheim@169.254.169.254/latest/meta-data?token=geheim123#frag"},
+        )
+
+    transport = httpx.MockTransport(_redirect_handler)
+    orig_client = el_router.httpx.AsyncClient
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=transport, **{k: v for k, v in kw.items() if k != "transport"}),
+    )
+
+    # WMS redirect -> 502 + 1 KAART-warning (tweede verzoek direct erna wordt gededupliceerd)
+    wms_client = _maak_client(_NepWmsDb(wms_rij))
+    assert wms_client.get("/api/externe-lagen/71/wms?request=GetLegendGraphic").status_code == 502
+    assert wms_client.get("/api/externe-lagen/71/wms?request=GetLegendGraphic").status_code == 502
+    assert len(verzoeken) == 2
+    assert len(log_oproepen) == 1
+
+    msg, kw = log_oproepen[0]
+    assert kw["category"] == "KAART"
+    assert "http://169.254.169.254/latest/meta-data" in msg
+    assert "geheim" not in msg
+    assert "geheim123" not in msg
+    assert kw["extra"]["redirect_doel"] == "http://169.254.169.254/latest/meta-data"
+    assert kw["extra"]["status_code"] == 302
+
+    # WFS redirect -> 502 + KAART-warning
+    wfs_client = _maak_client(_NepWmsDb(wfs_rij))
+    assert wfs_client.get("/api/externe-lagen/72/features").status_code == 502
+    assert len(log_oproepen) == 2
+    assert log_oproepen[1][1]["extra"]["operatie"] == "WFS"
+
+
+def test_streaming_groottelimieten_wms_en_wfs(monkeypatch):
+    """Streaming-limieten blokkeren te grote antwoorden voor GetLegendGraphic, GetMap en WFS (502) (#574)."""
+
+    class _GroteStream(httpx.AsyncByteStream):
+        def __init__(self, chunk_size: int, count: int) -> None:
+            self._chunk = b"x" * chunk_size
+            self._count = count
+
+        async def __aiter__(self):
+            for _ in range(self._count):
+                yield self._chunk
+
+    orig_client = el_router.httpx.AsyncClient
+
+    def _stream_client(totaal_bytes: int, content_type: str):
+        chunk_size = 65_536
+        count = (totaal_bytes // chunk_size) + 1
+        transport = httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                headers={"content-type": content_type},
+                stream=_GroteStream(chunk_size, count),
+            )
+        )
+        return lambda **kw: orig_client(transport=transport, **{k: v for k, v in kw.items() if k != "transport"})
+
+    wms_rij = {
+        "id": 75,
+        "naam": "Grote WMS",
+        "bron_type": "WMS",
+        "url": "https://geo.example.org/wms",
+        "typename": "swf:groot",
+        "srsname": "EPSG:3857",
+        "versie": "1.3.0",
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+    wfs_rij = {
+        "id": 76,
+        "naam": "Grote WFS",
+        "bron_type": "WFS",
+        "url": "https://geo.example.org/wfs",
+        "typename": "swf:groot",
+        "srsname": "EPSG:4326",
+        "versie": "2.0.0",
+        "filter_type": "alles",
+        "filter_waarde": None,
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+
+    # GetLegendGraphic > 1 MB -> 502
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        _stream_client(el_router._WMS_LEGEND_MAX_BYTES + 128_000, "image/png"),
+    )
+    assert _maak_client(_NepWmsDb(wms_rij)).get("/api/externe-lagen/75/wms?request=GetLegendGraphic").status_code == 502
+
+    # GetMap > 10 MB -> 502
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        _stream_client(el_router._WMS_GETMAP_MAX_BYTES + 128_000, "image/png"),
+    )
+    assert (
+        _maak_client(_NepWmsDb(wms_rij))
+        .get("/api/externe-lagen/75/wms?request=GetMap&bbox=500000,6900000,520000,6920000")
+        .status_code
+        == 502
+    )
+
+    # WFS > 25 MB -> 502
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        _stream_client(el_router._WFS_MAX_BYTES + 128_000, "application/json"),
+    )
+    assert _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/76/features").status_code == 502

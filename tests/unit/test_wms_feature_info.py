@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from omnitwin import oidc, toegang
+from omnitwin import grenzen, oidc, toegang
 from omnitwin.database import get_db
 from omnitwin.laden import beheer
 from omnitwin.routers import externe_lagen as el_router
@@ -77,6 +78,20 @@ class _BeheerCursor:
 
     def fetchone(self):
         return self._rij
+
+
+@pytest.fixture(autouse=True)
+def _reset_en_stub_dns(monkeypatch):
+    """Houd feature-info tests deterministisch, zonder netwerk en met schone tellers (#574)."""
+    el_router._redirect_log_tijden.clear()
+    grenzen._feature_info_limiet._tijden.clear()
+
+    def _fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in ("geo.example.org", "service.pdok.nl"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+        raise socket.gaierror(f"Onbekende test-host: {host}")
+
+    monkeypatch.setattr(el_router.socket, "getaddrinfo", _fake_getaddrinfo)
 
 
 def _maak_client(db_obj, stand: str = toegang.ANONIEM) -> TestClient:
@@ -581,3 +596,86 @@ def test_vector_inspectie_eigenschappen_en_picking():
         "geojson": False,
         "wfsUit": False,
     }
+
+
+def test_feature_info_ssrf_dns_redirect_en_rate_limit(monkeypatch):
+    """Feature-info weigert SSRF via DNS, blokkeert 302-redirects met KAART-log en handhaaft rate limit (#574)."""
+    laag = {
+        "id": 14,
+        "naam": "Inspectie WMS",
+        "bron_type": "WMS",
+        "url": "https://geo.example.org/wms",
+        "typename": "swf:inspectie",
+        "srsname": "EPSG:3857",
+        "versie": "1.3.0",
+        "wms_stijl": None,
+        "info_actief": True,
+        "toegang": "openbaar",
+    }
+
+    # 1. DNS-resolutie naar metadata / IPv4-mapped loopback -> 400 zonder netwerkverkeer
+    for slecht_ip in ("169.254.169.254", "::ffff:127.0.0.1"):
+        monkeypatch.setattr(
+            el_router.socket,
+            "getaddrinfo",
+            lambda _h, port, *a, _ip=slecht_ip, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (_ip, port or 443))],
+        )
+        res_ssrf = _maak_client(_NepWmsDb(laag)).get("/api/externe-lagen/14/feature-info?bbox=0,0,100,100")
+        assert res_ssrf.status_code == 400
+
+    # Herstel publiek IP voor vervolgchecks
+    monkeypatch.setattr(
+        el_router.socket,
+        "getaddrinfo",
+        lambda _h, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))],
+    )
+
+    # 2. 302 redirect -> 502 + KAART-log zonder query-parameters
+    log_oproepen: list[tuple[str, dict]] = []
+    monkeypatch.setattr(el_router.AppLogger, "warning", lambda msg, **kw: log_oproepen.append((msg, kw)))
+    verzoeken: list[str] = []
+
+    def _redirect_handler(req: httpx.Request) -> httpx.Response:
+        verzoeken.append(str(req.url))
+        return httpx.Response(
+            302,
+            headers={"location": "http://user:geheim@169.254.169.254/metadata?secret=geheim123"},
+        )
+
+    transport_redir = httpx.MockTransport(_redirect_handler)
+    orig_client = el_router.httpx.AsyncClient
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=transport_redir, **{k: v for k, v in kw.items() if k != "transport"}),
+    )
+    res_redir = _maak_client(_NepWmsDb(laag)).get("/api/externe-lagen/14/feature-info?bbox=0,0,100,100")
+    assert res_redir.status_code == 502
+    assert len(verzoeken) == 1
+    assert len(log_oproepen) == 1
+    msg, kw = log_oproepen[0]
+    assert kw["category"] == "KAART"
+    assert "geheim" not in msg
+    assert "geheim123" not in msg
+
+    # 3. Rate limit (60/min): 3e verzoek bij maximum=2 geeft 429 met Retry-After
+    transport_ok = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            json={"type": "FeatureCollection", "features": []},
+        )
+    )
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=transport_ok, **{k: v for k, v in kw.items() if k != "transport"}),
+    )
+    grenzen._feature_info_limiet._tijden.clear()
+    monkeypatch.setattr(grenzen._feature_info_limiet, "maximum", 2)
+    client = _maak_client(_NepWmsDb(laag))
+    assert client.get("/api/externe-lagen/14/feature-info?bbox=0,0,100,100").status_code == 200
+    assert client.get("/api/externe-lagen/14/feature-info?bbox=0,0,100,100").status_code == 200
+    res_429 = client.get("/api/externe-lagen/14/feature-info?bbox=0,0,100,100")
+    assert res_429.status_code == 429
+    assert int(res_429.headers["Retry-After"]) >= 1
