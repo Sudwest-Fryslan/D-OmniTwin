@@ -442,4 +442,4 @@ jobs:
             echo "::error::Geen OpenAPI-specificaties gevonden onder docs/api/*/openapi.yaml"
             exit 1
           fi
-          docker run --rm -v "$PWD:/w" -w /w stoplight/spectral:6 lint --fail-severity=error -r docs/api/.spectral.yaml "${specs[@]}"
+          docker run --rm -v "$PWD:/w" -w /w stoplight/spectral:6.17.1 lint --fail-severity=error -r docs/api/.spectral.yaml "${specs[@]}"

@@ -121,3 +121,31 @@ def test_vendor_mappen_hebben_geldige_package_json():
         assert naam == kortnaam or naam.endswith(f"/{kortnaam}"), (
             f"Pakketnaam '{naam}' in {pkg_pad} past niet bij '{kortnaam}'"
         )
+
+
+def test_spectral_gepind_en_lokale_ruleset():
+    """Spectral-tag is overal gelijk gepind en .spectral.yaml gebruikt de lokale ADR 2.1 ruleset (#575)."""
+    patroon = re.compile(r"stoplight/spectral:([0-9]+\.[0-9]+\.[0-9]+)")
+    locaties = [
+        WORKFLOWS_DIR / "ci.yml",
+        ROOT / "AGENTS.md",
+        ROOT / "docs" / "api" / "laden" / "README.md",
+    ]
+    gevonden_tags = set()
+    for pad in locaties:
+        tekst = pad.read_text(encoding="utf-8")
+        assert "stoplight/spectral:6 " not in tekst, f"Ongepinde stoplight/spectral:6 gevonden in {pad.name}"
+        matches = patroon.findall(tekst)
+        assert matches, f"Geen gepinde stoplight/spectral:<x.y.z> tag gevonden in {pad.name}"
+        gevonden_tags.update(matches)
+    assert len(gevonden_tags) == 1, f"Uiteenlopende Spectral-versies: {gevonden_tags}"
+
+    spectral_cfg = yaml.safe_load((ROOT / "docs" / "api" / ".spectral.yaml").read_text(encoding="utf-8"))
+    extends = spectral_cfg["extends"]
+    if isinstance(extends, str):
+        extends = [extends]
+    assert extends == ["./adr-2.1-ruleset.yaml"]
+    ruleset_pad = ROOT / "docs" / "api" / "adr-2.1-ruleset.yaml"
+    assert ruleset_pad.is_file()
+    ruleset_data = yaml.safe_load(ruleset_pad.read_text(encoding="utf-8"))
+    assert ruleset_data.get("extends") == "spectral:oas"
