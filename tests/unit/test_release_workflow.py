@@ -1,0 +1,105 @@
+"""Unit tests voor release- en CI-workflows (#575)."""
+
+from __future__ import annotations
+
+import json
+import re
+import textwrap
+from pathlib import Path
+
+import pytest
+import yaml
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+RELEASE_YML = WORKFLOWS_DIR / "release.yml"
+
+_INLINE_PY_RE = re.compile(r"python3?\s+-c\s+(['\"])(.*?)\1", re.DOTALL)
+
+
+def _extraheer_inline_python(run_script: str) -> list[str]:
+    """Haal inline `python3 -c '...'` / `\"...\"` scripts uit een workflow-runblok."""
+    blokken = []
+    for match in _INLINE_PY_RE.finditer(run_script):
+        code = textwrap.dedent(match.group(2)).strip()
+        if code:
+            blokken.append(code)
+    return blokken
+
+
+def test_alle_workflow_yaml_en_inline_python_compileren():
+    """Alle workflow-YAML-bestanden en inline python-blokken (incl. SBOM-samenvatting) zijn syntactisch geldig."""
+    workflow_files = sorted(WORKFLOWS_DIR.glob("*.yml"))
+    assert workflow_files, "Geen workflow-bestanden gevonden"
+
+    release_samenvatting_gecompileerd = False
+    for wf_pad in workflow_files:
+        data = yaml.safe_load(wf_pad.read_text(encoding="utf-8"))
+        assert isinstance(data, dict) and "jobs" in data, f"Ongeldige workflow-structuur in {wf_pad.name}"
+        for job_naam, job in data["jobs"].items():
+            for stap in job.get("steps", []):
+                run_cmd = stap.get("run")
+                if not isinstance(run_cmd, str):
+                    continue
+                for idx, code in enumerate(_extraheer_inline_python(run_cmd)):
+                    compile(code, f"{wf_pad.name}:{job_naam}:{stap.get('name', idx)}", "exec")
+                    if wf_pad.name == "release.yml" and job_naam == "sbom" and stap.get("name") == "Samenvatting":
+                        release_samenvatting_gecompileerd = True
+
+    assert release_samenvatting_gecompileerd, "Samenvatting-stap in release.yml niet gevonden of niet gecompileerd"
+
+
+def test_release_workflow_gebruikt_geen_gh_en_heeft_alleen_sbom_guard():
+    """Workflows vertrouwen niet op een lokale `gh` CLI; release.yml gebruikt github-script@v9 en heeft alleen_sbom."""
+    for wf_pad in sorted(WORKFLOWS_DIR.glob("*.yml")):
+        data = yaml.safe_load(wf_pad.read_text(encoding="utf-8"))
+        for job_naam, job in data["jobs"].items():
+            for stap in job.get("steps", []):
+                run_cmd = stap.get("run") or ""
+                assert not re.search(r"(^|[;&|\s])gh\s+", run_cmd, re.MULTILINE), (
+                    f"{wf_pad.name}:{job_naam} roept `gh` CLI aan (niet gegarandeerd op self-hosted runners)"
+                )
+
+    rel = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))
+    # PyYAML laadt `on:` soms als boolean True
+    triggers = rel.get("on") or rel.get(True)
+    dispatch_inputs = triggers["workflow_dispatch"]["inputs"]
+    assert "alleen_sbom" in dispatch_inputs
+    assert dispatch_inputs["alleen_sbom"]["type"] == "boolean"
+    assert dispatch_inputs["alleen_sbom"]["default"] is False
+
+    publiceer_if = rel["jobs"]["publiceer"].get("if", "")
+    assert "alleen_sbom" in publiceer_if
+
+    upload_stappen = [s for s in rel["jobs"]["sbom"]["steps"] if s.get("name") == "Upload SBOM als release-asset"]
+    assert len(upload_stappen) == 1
+    assert upload_stappen[0]["uses"] == "actions/github-script@v9"
+
+
+def test_samenvatting_script_verwerkt_sbom_json(tmp_path, monkeypatch, capsys):
+    """Het exacte Samenvatting-script uit release.yml draait foutloos op echte CycloneDX- en SPDX-JSON."""
+    rel = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))
+    samenvatting_stap = next(s for s in rel["jobs"]["sbom"]["steps"] if s.get("name") == "Samenvatting")
+    blokken = _extraheer_inline_python(samenvatting_stap["run"])
+    assert len(blokken) == 1
+
+    tag = "v0.7.0-test"
+    (tmp_path / f"d-omnitwin-{tag}-sbom.cdx.json").write_text(
+        json.dumps({"bomFormat": "CycloneDX", "components": [{"name": "a"}, {"name": "b"}]}),
+        encoding="utf-8",
+    )
+    (tmp_path / f"d-omnitwin-{tag}-sbom.spdx.json").write_text(
+        json.dumps({"spdxVersion": "SPDX-2.3", "packages": [{"name": "a"}, {"name": "b"}, {"name": "c"}]}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("TAG", tag)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+
+    exec(compile(blokken[0], "release_samenvatting", "exec"), {})
+    out = capsys.readouterr().out
+    assert "### SBOM gepubliceerd" in out
+    assert f"d-omnitwin-{tag}-sbom.cdx.json (2 componenten)" in out
+    assert f"d-omnitwin-{tag}-sbom.spdx.json (3 pakketten)" in out

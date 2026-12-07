@@ -17,6 +17,11 @@ on:
       tag:
         description: "Bestaande releasetag om (opnieuw) te publiceren, bijv. v0.4.0"
         required: true
+      alleen_sbom:
+        description: "Alleen SBOM genereren en uploaden (slaat Docker Hub-publicatie over)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -24,6 +29,7 @@ permissions:
 jobs:
   publiceer:
     name: Publiceer ${{ matrix.naam }}
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.alleen_sbom }}
     # Zelfde runner als de CI (repo-variabele CI_RUNNER), anders GitHub-gehost
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 60
@@ -149,13 +155,37 @@ jobs:
             > "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.spdx.json"
 
       - name: Upload SBOM als release-asset
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "$TAG" \
-            "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.cdx.json" \
-            "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.spdx.json" \
-            --clobber
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const tag = process.env.TAG;
+            const tmp = process.env.RUNNER_TEMP;
+            const { owner, repo } = context.repo;
+            const { data: release } = await github.rest.repos.getReleaseByTag({ owner, repo, tag });
+            const bestanden = [
+              `d-omnitwin-${tag}-sbom.cdx.json`,
+              `d-omnitwin-${tag}-sbom.spdx.json`,
+            ];
+            for (const naam of bestanden) {
+              const bestaand = release.assets.find((a) => a.name === naam);
+              if (bestaand) {
+                await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: bestaand.id });
+              }
+              const data = fs.readFileSync(path.join(tmp, naam));
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id: release.id,
+                name: naam,
+                data,
+                headers: {
+                  'content-type': 'application/json',
+                  'content-length': data.length,
+                },
+              });
+            }
 
       - name: Samenvatting
         run: |
@@ -163,9 +193,13 @@ jobs:
           import json, os
           tag = os.environ["TAG"]
           tmp = os.environ["RUNNER_TEMP"]
-          cdx = json.load(open(f"{tmp}/d-omnitwin-{tag}-sbom.cdx.json"))
-          spdx = json.load(open(f"{tmp}/d-omnitwin-{tag}-sbom.spdx.json"))
+          with open(f"{tmp}/d-omnitwin-{tag}-sbom.cdx.json", encoding="utf-8") as f:
+              cdx = json.load(f)
+          with open(f"{tmp}/d-omnitwin-{tag}-sbom.spdx.json", encoding="utf-8") as f:
+              spdx = json.load(f)
+          n_cdx = len(cdx.get("components", []))
+          n_spdx = len(spdx.get("packages", []))
           print("### SBOM gepubliceerd")
-          print(f"- d-omnitwin-{tag}-sbom.cdx.json ({len(cdx.get(\"components\", []))} componenten)")
-          print(f"- d-omnitwin-{tag}-sbom.spdx.json ({len(spdx.get(\"packages\", []))} pakketten)")
+          print(f"- d-omnitwin-{tag}-sbom.cdx.json ({n_cdx} componenten)")
+          print(f"- d-omnitwin-{tag}-sbom.spdx.json ({n_spdx} pakketten)")
           ' >> "$GITHUB_STEP_SUMMARY"
