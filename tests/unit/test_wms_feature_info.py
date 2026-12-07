@@ -92,6 +92,7 @@ def _reset_en_stub_dns(monkeypatch):
         raise socket.gaierror(f"Onbekende test-host: {host}")
 
     monkeypatch.setattr(el_router.socket, "getaddrinfo", _fake_getaddrinfo)
+    monkeypatch.setattr(el_router.AppLogger, "warning", lambda *a, **kw: None)
 
 
 def _maak_client(db_obj, stand: str = toegang.ANONIEM) -> TestClient:

@@ -95,7 +95,7 @@ _TOEGESTANE_EXTERNE_POORTEN = frozenset({80, 443})
 _EXTERNE_HTTP_BRONNEN = frozenset({"WFS", "WMS", "GeoJSON"})
 _INTERNE_HOST_SUFFIXEN = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".svc")
 _REDIRECT_LOG_INTERVAL_SEC = 300.0
-_redirect_log_tijden: dict[int, float] = {}
+_redirect_log_tijden: dict[tuple[str, int], float] = {}
 _redirect_log_slot = threading.Lock()
 # Gelijk houden met filterFeatureEigenschappen in static/js/app.js (#564)
 _TECH_FEATURE_INFO_VELDEN = frozenset({"geom", "the_geom", "geometry", "bbox", "boundedby"})
@@ -528,18 +528,30 @@ def _valideer_externe_bron_url(
     *,
     strip_ogc_params: frozenset[str] = frozenset(),
     resolve_dns: bool = True,
+    laag_id: int | None = None,
+    laag_naam: str | None = None,
+    operatie: str | None = None,
 ) -> tuple[str, list[tuple[str, str]]]:
     """HTTP-wrapper rond _controleer_externe_bron_url; gooit HTTP 400 bij SSRF- of validatiefout."""
     try:
         return _controleer_externe_bron_url(url, strip_ogc_params=strip_ogc_params, resolve_dns=resolve_dns)
     except ValueError as exc:
+        if laag_naam is not None and operatie is not None:
+            _log_geweigerde_bron_url(laag_id, laag_naam, operatie, url, str(exc))
         raise HTTPException(400, str(exc)) from exc
 
 
 async def _fetch_wfs(row) -> dict:
     """WFS request uitvoeren zonder redirects, met SSRF/DNS-controle en RD→WGS84 transformatie (#574)."""
     basis_url, basis_params = await run_in_threadpool(
-        lambda: _valideer_externe_bron_url(row.url, strip_ogc_params=_OGC_WFS_PARAMS, resolve_dns=True)
+        lambda: _valideer_externe_bron_url(
+            row.url,
+            strip_ogc_params=_OGC_WFS_PARAMS,
+            resolve_dns=True,
+            laag_id=getattr(row, "id", None),
+            laag_naam=row.naam,
+            operatie="WFS",
+        )
     )
     wfs_params: list[tuple[str, str]] = [
         ("service", "WFS"),
@@ -739,6 +751,47 @@ def _opschonen_redirect_doel(location: str | None) -> str:
     return doel[:200]
 
 
+def _mag_laag_waarschuwing_loggen(soort: str, laag_id: int | None) -> bool:
+    """Bewaak logfrequentie per laag en meldingstype (max 1x per 300s) (#574)."""
+    nu = time.monotonic()
+    sleutel = (soort, laag_id if laag_id is not None else -1)
+    with _redirect_log_slot:
+        vorige = _redirect_log_tijden.get(sleutel)
+        if vorige is not None and (nu - vorige) < _REDIRECT_LOG_INTERVAL_SEC:
+            return False
+        if len(_redirect_log_tijden) > 1000:
+            verlopen = [k for k, t in _redirect_log_tijden.items() if (nu - t) >= _REDIRECT_LOG_INTERVAL_SEC]
+            for k in verlopen:
+                _redirect_log_tijden.pop(k, None)
+        _redirect_log_tijden[sleutel] = nu
+    return True
+
+
+def _log_geweigerde_bron_url(
+    laag_id: int | None,
+    laag_naam: str,
+    operatie: str,
+    url: str,
+    reden: str,
+) -> None:
+    """Log een geweigerde opgeslagen bron-URL eenmalig per interval naar AppLogger (KAART) (#574)."""
+    if not _mag_laag_waarschuwing_loggen("url", laag_id):
+        return
+    schone_url = _opschonen_redirect_doel(url)
+    AppLogger.warning(
+        f"Bron-URL geblokkeerd voor {operatie}-laag '{laag_naam}' (id={laag_id}, url='{schone_url}'): "
+        f"{reden}. Controleer de bron-URL van deze kaartlaag in het beheerpaneel.",
+        category="KAART",
+        extra={
+            "laag_id": laag_id,
+            "laag_naam": laag_naam,
+            "operatie": operatie,
+            "bron_url": schone_url,
+            "reden": reden,
+        },
+    )
+
+
 def _log_geweigerde_redirect(
     laag_id: int | None,
     laag_naam: str,
@@ -747,17 +800,8 @@ def _log_geweigerde_redirect(
     location: str | None,
 ) -> None:
     """Log een geblokkeerde 3xx-redirect eenmalig per interval naar AppLogger (KAART) (#574)."""
-    nu = time.monotonic()
-    sleutel = laag_id if laag_id is not None else -1
-    with _redirect_log_slot:
-        vorige = _redirect_log_tijden.get(sleutel)
-        if vorige is not None and (nu - vorige) < _REDIRECT_LOG_INTERVAL_SEC:
-            return
-        if len(_redirect_log_tijden) > 1000:
-            verlopen = [k for k, t in _redirect_log_tijden.items() if (nu - t) >= _REDIRECT_LOG_INTERVAL_SEC]
-            for k in verlopen:
-                _redirect_log_tijden.pop(k, None)
-        _redirect_log_tijden[sleutel] = nu
+    if not _mag_laag_waarschuwing_loggen("redirect", laag_id):
+        return
 
     doel = _opschonen_redirect_doel(location)
     AppLogger.warning(
@@ -993,7 +1037,14 @@ async def proxy_wms_laag(
         raise HTTPException(400, "Alleen GetMap en GetLegendGraphic worden ondersteund")
 
     basis_url, basis_params = await run_in_threadpool(
-        lambda: _valideer_externe_bron_url(row.url, strip_ogc_params=_OGC_WMS_PARAMS, resolve_dns=True)
+        lambda: _valideer_externe_bron_url(
+            row.url,
+            strip_ogc_params=_OGC_WMS_PARAMS,
+            resolve_dns=True,
+            laag_id=laag_id,
+            laag_naam=row.naam,
+            operatie="WMS",
+        )
     )
     wms_params = _bouw_wms_params(row, req_op, bbox, width, height, crs)
 
@@ -1076,7 +1127,14 @@ async def get_wms_feature_info(
         raise HTTPException(400, f"Niet-ondersteund CRS '{crs}'")
 
     basis_url, basis_params = await run_in_threadpool(
-        lambda: _valideer_externe_bron_url(row.url, strip_ogc_params=_OGC_WMS_PARAMS, resolve_dns=True)
+        lambda: _valideer_externe_bron_url(
+            row.url,
+            strip_ogc_params=_OGC_WMS_PARAMS,
+            resolve_dns=True,
+            laag_id=laag_id,
+            laag_naam=row.naam,
+            operatie="WMS GetFeatureInfo",
+        )
     )
 
     async with httpx.AsyncClient(timeout=_WMS_FEATURE_INFO_TIMEOUT_SEC, follow_redirects=False) as client:

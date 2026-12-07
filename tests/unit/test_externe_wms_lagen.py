@@ -98,6 +98,7 @@ def _reset_caches_en_stub_dns(monkeypatch):
         raise socket.gaierror(f"Onbekende test-host: {host}")
 
     monkeypatch.setattr(el_router.socket, "getaddrinfo", _fake_getaddrinfo)
+    monkeypatch.setattr(el_router.AppLogger, "warning", lambda *a, **kw: None)
 
 
 def _maak_client(db_obj, stand: str = toegang.ANONIEM) -> TestClient:
@@ -775,3 +776,70 @@ def test_streaming_groottelimieten_wms_en_wfs(monkeypatch):
         _stream_client(el_router._WFS_MAX_BYTES + 128_000, "application/json"),
     )
     assert _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/76/features").status_code == 502
+
+
+def test_geweigerde_opgeslagen_url_logt_eenmalig_naar_kaart(monkeypatch):
+    """Afgewezen opgeslagen bron-URL's op proxyroutes loggen gededupliceerd naar KAART; admin POST doet dat niet (#574)."""
+    log_oproepen: list[tuple[str, dict]] = []
+    monkeypatch.setattr(el_router.AppLogger, "warning", lambda msg, **kw: log_oproepen.append((msg, kw)))
+
+    wms_rij = {
+        "id": 95,
+        "naam": "Verouderde Poort WMS",
+        "bron_type": "WMS",
+        "url": "https://user:geheim@geo.example.org:8443/wms?token=geheim123",
+        "typename": "swf:poort",
+        "srsname": "EPSG:3857",
+        "versie": "1.3.0",
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+    wms_client = _maak_client(_NepWmsDb(wms_rij))
+    assert wms_client.get("/api/externe-lagen/95/wms?request=GetLegendGraphic").status_code == 400
+    assert wms_client.get("/api/externe-lagen/95/wms?request=GetLegendGraphic").status_code == 400
+    assert len(log_oproepen) == 1
+
+    msg, kw = log_oproepen[0]
+    assert kw["category"] == "KAART"
+    assert "Verouderde Poort WMS" in msg
+    assert "https://geo.example.org:8443/wms" in msg
+    assert "geheim" not in msg
+    assert "geheim123" not in msg
+    assert kw["extra"]["bron_url"] == "https://geo.example.org:8443/wms"
+    assert kw["extra"]["operatie"] == "WMS"
+
+    # WFS met niet-openbaar DNS-resultaat op andere laag logt ook 1x naar KAART
+    monkeypatch.setattr(
+        el_router.socket,
+        "getaddrinfo",
+        lambda _h, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", port or 443))],
+    )
+    wfs_rij = {
+        "id": 96,
+        "naam": "Interne WFS",
+        "bron_type": "WFS",
+        "url": "https://evil.example.org/wfs?api_key=geheim123",
+        "typename": "swf:intern",
+        "srsname": "EPSG:4326",
+        "versie": "2.0.0",
+        "filter_type": "alles",
+        "filter_waarde": None,
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+    assert _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/96/features").status_code == 400
+    assert len(log_oproepen) == 2
+    assert log_oproepen[1][1]["extra"]["operatie"] == "WFS"
+    assert "geheim123" not in log_oproepen[1][0]
+
+    # Admin POST mag niet naar KAART-logs schrijven bij een ongeldige URL
+    class _NoopDb:
+        def execute(self, *args, **kwargs):
+            raise AssertionError("DB mag niet geraakt worden")
+
+    r_admin = _maak_admin_client(_NoopDb()).post(
+        "/api/admin/externe-lagen",
+        json={"naam": "Evil", "bron_type": "WMS", "url": "https://evil.example.org/wms", "typename": "x"},
+    )
+    assert r_admin.status_code == 400
+    assert len(log_oproepen) == 2
