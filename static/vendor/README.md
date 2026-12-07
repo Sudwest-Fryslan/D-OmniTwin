@@ -48,7 +48,7 @@ De hash vangt een per ongeluk gewijzigd of half bijgewerkt bestand.
    tar -xzf <bestand>.tgz            # pakt uit naar ./package/
    ```
 
-3. Maak een nieuwe map `<pakket>@<nieuwe-versie>/`, kopieer de bestanden uit de tabel en het licentiebestand, en verwijder de oude map.
+3. Maak een nieuwe map `<pakket>@<nieuwe-versie>/`, kopieer de bestanden uit de tabel, het licentiebestand en het originele `package.json` uit de npm-tarball (voor opname in de release-SBOM, #575), en verwijder de oude map.
 4. Bereken de nieuwe SRI-hash en zet die met het nieuwe pad in de template:
 
    ```bash

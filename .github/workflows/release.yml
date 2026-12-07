@@ -144,13 +144,18 @@ jobs:
 
       - name: Genereer SBOM (CycloneDX en SPDX)
         run: |
-          mkdir -p "$RUNNER_TEMP/sbom-src/admin-panel"
+          mkdir -p "$RUNNER_TEMP/sbom-src/admin-panel" "$RUNNER_TEMP/sbom-src/static"
           cp requirements.lock "$RUNNER_TEMP/sbom-src/requirements.txt"
           cp admin-panel/package-lock.json "$RUNNER_TEMP/sbom-src/admin-panel/package-lock.json"
+          if [ -d static/vendor ]; then
+            cp -r static/vendor "$RUNNER_TEMP/sbom-src/static/vendor"
+          fi
           docker run --rm -v "$RUNNER_TEMP/sbom-src:/src:ro" anchore/syft:v1.57.2 dir:/src \
+            --select-catalogers +javascript-package-cataloger \
             --source-name d-omnitwin --source-version "$VERSIE" -o cyclonedx-json=/dev/stdout \
             > "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.cdx.json"
           docker run --rm -v "$RUNNER_TEMP/sbom-src:/src:ro" anchore/syft:v1.57.2 dir:/src \
+            --select-catalogers +javascript-package-cataloger \
             --source-name d-omnitwin --source-version "$VERSIE" -o spdx-json=/dev/stdout \
             > "$RUNNER_TEMP/d-omnitwin-${TAG}-sbom.spdx.json"
 

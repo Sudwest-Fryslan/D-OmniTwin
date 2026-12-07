@@ -103,3 +103,21 @@ def test_samenvatting_script_verwerkt_sbom_json(tmp_path, monkeypatch, capsys):
     assert "### SBOM gepubliceerd" in out
     assert f"d-omnitwin-{tag}-sbom.cdx.json (2 componenten)" in out
     assert f"d-omnitwin-{tag}-sbom.spdx.json (3 pakketten)" in out
+
+
+def test_vendor_mappen_hebben_geldige_package_json():
+    """Elke gevendorde map onder static/vendor/ bevat een package.json dat past bij de mapnaam (#575)."""
+    vendor_dir = ROOT / "static" / "vendor"
+    mappen = sorted(p for p in vendor_dir.iterdir() if p.is_dir() and "@" in p.name)
+    assert len(mappen) >= 7, f"Minder vendormappen dan verwacht: {[m.name for m in mappen]}"
+
+    for map_pad in mappen:
+        kortnaam, mapversie = map_pad.name.rsplit("@", 1)
+        pkg_pad = map_pad / "package.json"
+        assert pkg_pad.is_file(), f"package.json ontbreekt in {map_pad.relative_to(ROOT)}"
+        meta = json.loads(pkg_pad.read_text(encoding="utf-8"))
+        assert meta.get("version") == mapversie, f"Versie in {pkg_pad.name} wijkt af van {map_pad.name}"
+        naam = meta.get("name", "")
+        assert naam == kortnaam or naam.endswith(f"/{kortnaam}"), (
+            f"Pakketnaam '{naam}' in {pkg_pad} past niet bij '{kortnaam}'"
+        )
