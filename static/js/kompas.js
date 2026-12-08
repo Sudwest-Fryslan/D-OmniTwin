@@ -3400,8 +3400,8 @@ document.addEventListener('DOMContentLoaded', async function () {
             }
             if (kompasViz._isSyncing) return; // ← LOOP GUARD
             
-            // Rechter dock architectuur (#444/#445): open het Kompas tabblad zonder onnodige dubbele herlaad
-            if (typeof window.openRechterDock === 'function') {
+            // Rechter dock architectuur (#444/#445/#577): open het Kompas tabblad tenzij de chat bewust open wil blijven
+            if (data.openKompas !== false && typeof window.openRechterDock === 'function') {
                 window.openRechterDock('kompas', false);
             }
 

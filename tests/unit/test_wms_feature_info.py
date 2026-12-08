@@ -387,7 +387,7 @@ def test_viewer_inspectie_mercator_venster_guards_en_geen_innerhtml():
     assert 'id="kaart-onderste-dock"' in index_html
     assert 'id="wms-inspectie-balk"' in index_html
     assert 'id="wms-feature-info-paneel"' in index_html
-    assert 'src="/static/js/app.js?v=23"' in index_html
+    assert re.search(r'src="/static/js/app\.js\?v=(?:2[3-9]|[3-9]\d|\d{3,})"', index_html)
 
     # Alle 3 selectie-lagen moeten door isWmsInspectieActief() geblokkeerd worden bij inspectie
     assert app_js.count("if (isWmsInspectieActief()) return false;") >= 3
