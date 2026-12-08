@@ -210,35 +210,34 @@ def herken_gebieden(
         if len(p) >= 4 and p not in _GEEN_GEBIEDSNAAM:
             plaatsen.setdefault(p, []).append(g["id"])
 
-    # a. Volledige gebiedsnamen, langste eerst; de tekst wordt 'opgebruikt'
+    # Kandidaten met unieke frase-lengte vóór kortere deelnamen:
+    # 0 = gebied van het voorkeurstype, 1 = woonplaats, 2 = gemeente, 3 = ander gebiedstype
+    kandidaten_lijst: list[tuple[str, int, list[str], str]] = []
     namen: dict[str, list[dict[str, Any]]] = {}
     for g in gebieden:
         n = normaliseer(g["naam"])
         if len(n) >= 4 and n not in _GEEN_GEBIEDSNAAM:
             namen.setdefault(n, []).append(g)
-    for n in sorted(namen, key=len, reverse=True):
-        if f" {n} " in rest:
-            kandidaten = namen[n]
-            voorkeur = [g for g in kandidaten if g.get("gebiedstype_id") == voorkeur_type]
-            if not voorkeur and n in plaatsen:
-                continue  # wijk 'Bolsward' → liever de buurten van Bolsward (stap b)
-            voeg_toe(n, [g["id"] for g in (voorkeur or kandidaten[:1])], kandidaten[0]["naam"])
-            rest = rest.replace(f" {n} ", " | ")
-
-    # b. Woonplaatsen: 'Bolsward' → Bolsward-Noord, Bolsward-Zuidoost, ...
-    for p in sorted(plaatsen, key=len, reverse=True):
-        if f" {p} " in rest:
-            voeg_toe(p, plaatsen[p], plaats_van(per_id[plaatsen[p][0]]["naam"]))
-            rest = rest.replace(f" {p} ", " | ")
-
-    # c. Gemeenten: alle gebieden van het voorkeurstype in die gemeente
+    for n, kandidaten in namen.items():
+        voorkeur = [g for g in kandidaten if g.get("gebiedstype_id") == voorkeur_type]
+        if voorkeur:
+            kandidaten_lijst.append((n, 0, [g["id"] for g in voorkeur], voorkeur[0]["naam"]))
+        else:
+            kandidaten_lijst.append((n, 3, [kandidaten[0]["id"]], kandidaten[0]["naam"]))
+    for p, ids in plaatsen.items():
+        kandidaten_lijst.append((p, 1, ids, plaats_van(per_id[ids[0]]["naam"])))
     for code, gnaam in gemeenten.items():
         n = normaliseer(gnaam)
-        if n and f" {n} " in rest:
-            ids = [g["id"] for g in van_type if g.get("gemeente_code") == code]
-            if ids:
-                voeg_toe(n, ids, gnaam)
-                rest = rest.replace(f" {n} ", " | ")
+        if not n:
+            continue
+        ids = [g["id"] for g in van_type if g.get("gemeente_code") == code]
+        if ids:
+            kandidaten_lijst.append((n, 2, ids, gnaam))
+
+    for frase, _prio, ids, naam in sorted(kandidaten_lijst, key=lambda k: (-len(k[0]), k[1])):
+        if f" {frase} " in rest:
+            voeg_toe(frase, ids, naam)
+            rest = rest.replace(f" {frase} ", " | ")
 
     # In de volgorde van de vraag
     for _, ids, naam in sorted(treffers, key=lambda t: t[0]):
@@ -832,7 +831,9 @@ def beantwoord_datavraag(
     except Exception:
         db.rollback()
         gemeenten = {}
-    voorkeur = voorkeur_gebiedstype(gebieden)
+    actief_type = str(context.get("huidig_gebiedstype_id") or "").strip()
+    geldige_types = {g["gebiedstype_id"] for g in gebieden if g.get("gebiedstype_id")}
+    voorkeur = actief_type if actief_type in geldige_types else voorkeur_gebiedstype(gebieden)
     selectie = context.get("geselecteerde_gebied_ids")
     herkenning = herken_gebieden(
         vraag,
@@ -944,15 +945,16 @@ def beantwoord_datavraag(
     alle_ids = herkenning.gevraagd + [i for i in herkenning.referentie if i not in herkenning.gevraagd]
     ind_meta = {i["uuid"]: i for i in indicatoren}
     waarden = laad_waarden(db, [t.uuid for t in treffers], alle_ids)
+    aantal = gevraagd_aantal(vraag)
     feiten = bouw_feiten(
         [ind_meta[t.uuid] for t in treffers],
         waarden,
         {i: per_id[i]["naam"] for i in alle_ids if i in per_id},
         herkenning.gevraagd,
         gevraagde_volgorde(vraag),
-        gevraagd_aantal(vraag),
+        aantal,
     )
-    if herkenning.bron == "gemeente" and feiten:
+    if (herkenning.bron == "gemeente" or aantal) and feiten:
         basis["gebied_ids"] = [w["gebied_id"] for w in feiten[0]["waarden"]]
     else:
         basis["gebied_ids"] = alle_ids

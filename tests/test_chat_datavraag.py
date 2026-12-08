@@ -670,3 +670,127 @@ def test_onbekend_onderwerp_valt_niet_onterecht_terug_op_actieve_indicator(nep_o
     assert r is not None
     assert r["feiten"] == []
     assert "geen indicator" in r["narrative"]
+
+
+def test_top_n_met_gemeente_in_vraag_selecteert_alleen_top_n_gebieden(nep_ouderen):
+    """#577 (B5): Ook als de gemeentenaam in de vraag staat (bron=='vraag'), beperkt top-N gebied_ids."""
+    r = dv.beantwoord_datavraag(
+        "Welke 2 buurten in Súdwest-Fryslân scoren het laagst op 65+ jaar (%)?",
+        {
+            "huidige_indicator_uuid": OUDEREN["uuid"],
+            "gebruik_actieve_indicator": True,
+            "geen_llm": True,
+        },
+        NepDB(),
+        lambda t: [],
+        lambda s, u, *_: pytest.fail("geen model"),
+    )
+    assert r is not None
+    assert r["gebieden_bron"] == "vraag"
+    assert r["gebied_ids"] == ["BU19000004", "BU19000001"]
+
+
+def test_huidig_gebiedstype_id_wordt_als_voorkeurstype_gebruikt(nep_ouderen, monkeypatch):
+    """#577 (K2): Actief gebiedstype (bijv. wijken) stuurt de datavraag en kaart_actie."""
+    from omnitwin.routers.chat import datavraag_acties
+
+    monkeypatch.setattr(
+        dv,
+        "laad_gebieden",
+        lambda db: [
+            {
+                **g,
+                "gebiedstype": "CBS wijken" if g["gebiedstype_id"] == WIJK else "CBS Buurten",
+            }
+            for g in GEBIEDEN
+        ],
+    )
+    monkeypatch.setattr(
+        dv,
+        "laad_waarden",
+        lambda db, u, ids: (
+            [{"gebied_id": "WK190000", "indicator_uuid": OUDEREN["uuid"], "waarde": 22.0, "jaar": 2026, "bron": "CBS"}]
+            if "WK190000" in ids
+            else []
+        ),
+    )
+    r = dv.beantwoord_datavraag(
+        "Welke 5 wijken in Súdwest-Fryslân scoren het laagst op 65+ jaar (%)?",
+        {
+            "huidig_gebiedstype_id": WIJK,
+            "huidige_gemeente_code": "1900",
+            "huidige_indicator_uuid": OUDEREN["uuid"],
+            "gebruik_actieve_indicator": True,
+            "geen_llm": True,
+        },
+        NepDB(),
+        lambda t: [],
+        lambda s, u, *_: pytest.fail("geen model"),
+    )
+    assert r is not None
+    assert r["gebiedstype_id"] == WIJK
+    assert r["gebied_ids"] == ["WK190000"]
+
+    acties = datavraag_acties(r)
+    rapport = next(a for a in acties if a.type == "MAAK_RAPPORT")
+    assert rapport.gebiedstype_id == WIJK
+    assert rapport.gemeente_code == "1900"
+
+
+def test_gemeente_gebied_in_gebieden_kaapt_gemeentevraag_niet(nep_ouderen, monkeypatch):
+    """#577: Gebieden met type CBS Gemeenten (GM1900) of Provincie (PV21 'Fryslân') kapen stap c niet."""
+    monkeypatch.setattr(
+        dv,
+        "laad_gebieden",
+        lambda db: [
+            *[{**g, "gebiedstype": "CBS Buurten"} for g in GEBIEDEN if g["gebiedstype_id"] == BUURT],
+            {
+                "id": "GM1900",
+                "naam": "Súdwest-Fryslân",
+                "gemeente_code": "1900",
+                "gebiedstype_id": "gem-type",
+                "gebiedstype": "CBS Gemeenten",
+            },
+            {
+                "id": "PV21",
+                "naam": "Fryslân",
+                "gemeente_code": None,
+                "gebiedstype_id": "prov-type",
+                "gebiedstype": "Provincies",
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        dv,
+        "laad_waarden",
+        lambda db, u, ids: [
+            w
+            for w in [
+                *OUDEREN_WAARDEN,
+                {
+                    "gebied_id": "GM1900",
+                    "indicator_uuid": OUDEREN["uuid"],
+                    "waarde": 23.0,
+                    "jaar": 2026,
+                    "bron": "CBS",
+                },
+            ]
+            if w["gebied_id"] in ids and w["indicator_uuid"] in u
+        ],
+    )
+    r = dv.beantwoord_datavraag(
+        "Welke 2 buurten in Súdwest-Fryslân scoren het laagst op 65+ jaar (%)?",
+        {
+            "huidig_gebiedstype_id": BUURT,
+            "huidige_gemeente_code": "1900",
+            "huidige_indicator_uuid": OUDEREN["uuid"],
+            "gebruik_actieve_indicator": True,
+            "geen_llm": True,
+        },
+        NepDB(),
+        lambda t: [],
+        lambda s, u, *_: pytest.fail("geen model"),
+    )
+    assert r is not None
+    assert r["gebiedstype_id"] == BUURT
+    assert r["gebied_ids"] == ["BU19000004", "BU19000001"]
