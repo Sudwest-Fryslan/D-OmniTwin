@@ -84,6 +84,7 @@ class _BeheerCursor:
 def _reset_en_stub_dns(monkeypatch):
     """Houd feature-info tests deterministisch, zonder netwerk en met schone tellers (#574)."""
     el_router._redirect_log_tijden.clear()
+    el_router._dns_cache.clear()
     grenzen._feature_info_limiet._tijden.clear()
 
     def _fake_getaddrinfo(host, port, *args, **kwargs):
@@ -496,14 +497,17 @@ def test_admin_update_laag_info_actief_validatie():
     """admin_update_laag handhaaft _INFO_BRONTYPES ook bij gedeeltelijke updates (#564)."""
 
     class _UpdateDb:
-        def __init__(self, bestaand_bron_type: str):
+        def __init__(self, bestaand_bron_type: str, bestaande_url: str = "https://geo.example.org/wfs"):
             self.bestaand_bron_type = bestaand_bron_type
+            self.bestaande_url = bestaande_url
             self.update_params: dict | None = None
 
         def execute(self, stmt, params=None):
             sql = str(stmt)
             if sql.strip().startswith("SELECT"):
-                return SimpleNamespace(fetchone=lambda: SimpleNamespace(id=1, bron_type=self.bestaand_bron_type))
+                return SimpleNamespace(
+                    fetchone=lambda: SimpleNamespace(id=1, bron_type=self.bestaand_bron_type, url=self.bestaande_url)
+                )
             self.update_params = dict(params or {})
             return SimpleNamespace(fetchone=lambda: (1,))
 

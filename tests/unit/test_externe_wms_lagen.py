@@ -91,6 +91,7 @@ def _reset_caches_en_stub_dns(monkeypatch):
     el_router._wms_legend_cache.clear()
     el_router._wfs_cache.clear()
     el_router._redirect_log_tijden.clear()
+    el_router._dns_cache.clear()
 
     def _fake_getaddrinfo(host, port, *args, **kwargs):
         if host in ("geo.example.org", "example.org", "service.pdok.nl"):
@@ -248,14 +249,16 @@ def test_beheer_loader_ondersteunt_wms_overlay_en_stijl():
 
 
 def test_wms_proxy_getmap_getlegend_cache_en_features_fallback(monkeypatch):
-    """WMS-proxy stuurt GetMap en GetLegendGraphic naar de geconfigureerde bron en cached de legenda."""
+    """WMS-proxy verbindt via gepind IP met Host-header en SNI en cached de legenda."""
     el_router._wms_legend_cache.clear()
-    aanroepen: list[tuple[str, dict[str, str]]] = []
+    aanroepen: list[tuple[str, dict[str, str], str | None, str | None]] = []
     client_kwargs: list[dict] = []
 
     def _handler(req: httpx.Request) -> httpx.Response:
         p = dict(req.url.params)
-        aanroepen.append((str(req.url).split("?", 1)[0], p))
+        aanroepen.append(
+            (str(req.url).split("?", 1)[0], p, req.headers.get("host"), req.extensions.get("sni_hostname"))
+        )
         if p.get("REQUEST") == "GetLegendGraphic":
             return httpx.Response(200, headers={"content-type": "image/png"}, content=b"PNG-LEGEND")
         return httpx.Response(200, headers={"content-type": "image/png; charset=utf-8"}, content=b"PNG-TILE")
@@ -290,8 +293,10 @@ def test_wms_proxy_getmap_getlegend_cache_en_features_fallback(monkeypatch):
     assert r_map.content == b"PNG-TILE"
     assert r_map.headers["content-type"].startswith("image/png")
     assert client_kwargs[-1]["follow_redirects"] is False
-    url, sent = aanroepen[-1]
-    assert url == "https://geo.example.org/geoserver/wms"
+    url, sent, host_header, sni_hostname = aanroepen[-1]
+    assert url == "https://93.184.216.34/geoserver/wms"
+    assert host_header == "geo.example.org"
+    assert sni_hostname == "geo.example.org"
     assert sent["map"] == "swf"
     assert sent["REQUEST"] == "GetMap"
     assert sent["LAYERS"] == "swf:gv_bomen"
@@ -608,12 +613,26 @@ def test_ssrf_dns_resolutie_en_admin_validatie(monkeypatch):
         assert r_put.status_code == 400
         assert admin_db.updates == 0
 
-    # DNS-fout (gaierror) -> fail-closed 400
+    # DNS-fout (gaierror) -> 502 zonder hostnaam op proxy, 400 op admin
     def _dns_fout(_host, _port, *args, **kwargs):
         raise socket.gaierror("NXDOMAIN")
 
     monkeypatch.setattr(el_router.socket, "getaddrinfo", _dns_fout)
-    assert _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/81/features").status_code == 400
+    res_dns_wfs = _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/81/features")
+    assert res_dns_wfs.status_code == 502
+    assert "evil.example.org" not in res_dns_wfs.json()["detail"]
+    res_dns_wms = _maak_client(_NepWmsDb(wms_rij)).get("/api/externe-lagen/82/wms?request=GetLegendGraphic")
+    assert res_dns_wms.status_code == 502
+    assert "evil.example.org" not in res_dns_wms.json()["detail"]
+    assert (
+        _maak_admin_client(_AdminTestDb("WMS", "https://geo.example.org/wms"))
+        .post(
+            "/api/admin/externe-lagen",
+            json={"naam": "Evil", "bron_type": "WMS", "url": "https://evil.example.org/wms", "typename": "x"},
+        )
+        .status_code
+        == 400
+    )
 
     # Admin PUT van 'lokaal' naar 'WMS' zonder geldige HTTP-URL weigert; bestandsnaam op 'lokaal' blijft werken
     lokaal_db = _AdminTestDb("lokaal", "Deelgebieden.gpkg")
@@ -843,3 +862,225 @@ def test_geweigerde_opgeslagen_url_logt_eenmalig_naar_kaart(monkeypatch):
     )
     assert r_admin.status_code == 400
     assert len(log_oproepen) == 2
+
+
+def test_dns_pinning_sni_host_header_en_rebinding_bescherming(monkeypatch):
+    """Uitgaand verkeer verbindt met het gevalideerde IP, zet Host + TLS SNI en volgt geen DNS-rebinding (#574)."""
+    import httpcore
+
+    class _NepStream(httpcore.AsyncNetworkStream):
+        def __init__(self, respons_bytes: bytes) -> None:
+            self._respons = respons_bytes
+            self._gelezen = False
+            self.verzoeken: list[bytes] = []
+
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if self._gelezen:
+                return b""
+            self._gelezen = True
+            return self._respons
+
+        async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            self.verzoeken.append(buffer)
+
+        async def aclose(self) -> None:
+            return None
+
+        async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            tls_oproepen.append(server_hostname)
+            return self
+
+        def get_extra_info(self, info: str):
+            return None
+
+    tcp_oproepen: list[tuple[str, int]] = []
+    tls_oproepen: list[str | None] = []
+    verzonden_raw_ref: list[list[bytes]] = []
+
+    class _NepBackend(httpcore.AsyncNetworkBackend):
+        async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+            tcp_oproepen.append((host, port))
+            stream = _NepStream(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 3\r\n\r\nPNG")
+            verzonden_raw_ref.append(stream.verzoeken)
+            return stream
+
+        async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+            raise NotImplementedError
+
+        async def sleep(self, seconds: float) -> None:
+            return None
+
+    orig_client = el_router.httpx.AsyncClient
+
+    def _pinned_client(**kw):
+        client = orig_client(**kw)
+        client._transport._pool._network_backend = _NepBackend()
+        return client
+
+    monkeypatch.setattr(el_router.httpx, "AsyncClient", _pinned_client)
+
+    # DNS geeft eerst IPv6 + IPv4 publiek; voorkeur voor IPv4, geen DNS binnen httpcore
+    dns_antwoorden = iter(
+        [
+            [
+                (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:4860:4860::8888", 443, 0, 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+            ],
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))],
+        ]
+    )
+    monkeypatch.setattr(el_router.socket, "getaddrinfo", lambda *_a, **_kw: next(dns_antwoorden))
+
+    tijd = [100.0]
+    monkeypatch.setattr(el_router.time, "monotonic", lambda: tijd[0])
+
+    wms_rij = {
+        "id": 97,
+        "naam": "Rebind WMS",
+        "bron_type": "WMS",
+        "url": "https://rebind.example.org/wms",
+        "typename": "swf:laag",
+        "srsname": "EPSG:3857",
+        "versie": "1.3.0",
+        "wms_stijl": None,
+        "toegang": "openbaar",
+    }
+    client = _maak_client(_NepWmsDb(wms_rij))
+
+    res = client.get("/api/externe-lagen/97/wms?request=GetMap&bbox=0,0,100,100&width=64&height=64")
+    assert res.status_code == 200
+    assert tcp_oproepen == [("93.184.216.34", 443)]
+    assert tls_oproepen == ["rebind.example.org"]
+    wire = b"".join(verzonden_raw_ref[0]).decode("ascii")
+    assert "\r\nhost: rebind.example.org\r\n" in wire.lower()
+
+    # Binnen TTL blijft hetzelfde gevalideerde IP gebruikt zonder nieuwe DNS-opzoeking
+    res2 = client.get("/api/externe-lagen/97/wms?request=GetMap&bbox=0,0,50,50&width=64&height=64")
+    assert res2.status_code == 200
+    assert tcp_oproepen == [("93.184.216.34", 443), ("93.184.216.34", 443)]
+
+    # Na TTL-verloop levert rebind 10.0.0.5 op -> geblokkeerd (400) zonder TCP-verbinding
+    tijd[0] += el_router._DNS_CACHE_TTL_SEC + 1.0
+    res_rebind = client.get("/api/externe-lagen/97/wms?request=GetMap&bbox=0,0,25,25&width=64&height=64")
+    assert res_rebind.status_code == 400
+    assert len(tcp_oproepen) == 2
+
+    # IPv6-only + HTTP (poort 80, zonder TLS SNI)
+    el_router._dns_cache.clear()
+    tcp_oproepen.clear()
+    tls_oproepen.clear()
+    verzonden_raw_ref.clear()
+    monkeypatch.setattr(
+        el_router.socket,
+        "getaddrinfo",
+        lambda *_a, **_kw: [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:4860:4860::8844", 80, 0, 0))],
+    )
+    http_rij = {**wms_rij, "id": 98, "url": "http://ipv6.example.org/wms"}
+    res_http = _maak_client(_NepWmsDb(http_rij)).get(
+        "/api/externe-lagen/98/wms?request=GetMap&bbox=0,0,100,100&width=64&height=64"
+    )
+    assert res_http.status_code == 200
+    assert tcp_oproepen == [("2001:4860:4860::8844", 80)]
+    assert tls_oproepen == []
+    assert "\r\nhost: ipv6.example.org\r\n" in b"".join(verzonden_raw_ref[0]).decode("ascii").lower()
+
+
+def test_dns_cache_en_502_zonder_hostnaam_bij_dns_uitval(monkeypatch):
+    """Kaarttegels hergebruiken korte DNS-cache; DNS-uitval geeft 502 zonder hostnaam en logt wel naar KAART (#574)."""
+    dns_oproepen: list[str] = []
+
+    def _tel_dns(host, port, *args, **kwargs):
+        dns_oproepen.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+
+    monkeypatch.setattr(el_router.socket, "getaddrinfo", _tel_dns)
+    tijd = [1000.0]
+    monkeypatch.setattr(el_router.time, "monotonic", lambda: tijd[0])
+
+    transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, headers={"content-type": "image/png"}, content=b"PNG")
+    )
+    orig_client = el_router.httpx.AsyncClient
+    monkeypatch.setattr(
+        el_router.httpx,
+        "AsyncClient",
+        lambda **kw: orig_client(transport=transport, **{k: v for k, v in kw.items() if k != "transport"}),
+    )
+
+    wms_rij = {
+        "id": 99,
+        "naam": "Tegel WMS",
+        "bron_type": "WMS",
+        "url": "https://tiles.example.org/wms",
+        "typename": "swf:tegels",
+        "srsname": "EPSG:3857",
+        "versie": "1.3.0",
+        "wms_stijl": None,
+        "info_actief": True,
+        "toegang": "openbaar",
+    }
+    client = _maak_client(_NepWmsDb(wms_rij))
+
+    # 5 kaarttegels binnen TTL -> slechts 1 DNS-opzoeking
+    for x in range(5):
+        r = client.get(f"/api/externe-lagen/99/wms?request=GetMap&bbox={x},0,{x + 10},10&width=64&height=64")
+        assert r.status_code == 200
+    assert len(dns_oproepen) == 1
+
+    # Na verstrijken van TTL -> verse DNS-opzoeking
+    tijd[0] += el_router._DNS_CACHE_TTL_SEC + 1.0
+    assert client.get("/api/externe-lagen/99/wms?request=GetMap&bbox=0,0,10,10&width=64&height=64").status_code == 200
+    assert len(dns_oproepen) == 2
+
+    # Admin POST slaat cache over (altijd verse DNS-validatie bij opslaan)
+    class _CreateDb:
+        def execute(self, *_a, **_kw):
+            return SimpleNamespace(fetchone=lambda: (101,))
+
+        def commit(self):
+            return None
+
+    assert (
+        _maak_admin_client(_CreateDb())
+        .post(
+            "/api/admin/externe-lagen",
+            json={"naam": "Vers", "bron_type": "WMS", "url": "https://tiles.example.org/wms", "typename": "x"},
+        )
+        .status_code
+        == 200
+    )
+    assert len(dns_oproepen) == 3
+
+    # DNS-uitval op WMS, WFS en feature-info -> 502 zonder hostnaam; KAART-log bevat wel hostnaam
+    el_router._dns_cache.clear()
+    log_oproepen: list[tuple[str, dict]] = []
+    monkeypatch.setattr(el_router.AppLogger, "warning", lambda msg, **kw: log_oproepen.append((msg, kw)))
+    monkeypatch.setattr(
+        el_router.socket,
+        "getaddrinfo",
+        lambda *_a, **_kw: (_ for _ in ()).throw(socket.gaierror("Temporary failure in name resolution")),
+    )
+
+    r_wms = client.get("/api/externe-lagen/99/wms?request=GetMap&bbox=0,0,10,10&width=64&height=64")
+    assert r_wms.status_code == 502
+    assert "tiles.example.org" not in r_wms.json()["detail"]
+
+    r_fi = client.get("/api/externe-lagen/99/feature-info?bbox=0,0,10,10")
+    assert r_fi.status_code == 502
+    assert "tiles.example.org" not in r_fi.json()["detail"]
+
+    wfs_rij = {
+        **wms_rij,
+        "id": 100,
+        "naam": "Tegel WFS",
+        "bron_type": "WFS",
+        "filter_type": "alles",
+        "filter_waarde": None,
+    }
+    r_wfs = _maak_client(_NepWmsDb(wfs_rij)).get("/api/externe-lagen/100/features")
+    assert r_wfs.status_code == 502
+    assert "tiles.example.org" not in r_wfs.json()["detail"]
+
+    assert len(log_oproepen) == 2
+    assert "tiles.example.org" in log_oproepen[0][0]
+    assert log_oproepen[0][1]["category"] == "KAART"

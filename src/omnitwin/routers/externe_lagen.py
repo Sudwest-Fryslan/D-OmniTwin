@@ -32,7 +32,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import httpx
@@ -97,6 +97,9 @@ _INTERNE_HOST_SUFFIXEN = (".localhost", ".local", ".internal", ".lan", ".home.ar
 _REDIRECT_LOG_INTERVAL_SEC = 300.0
 _redirect_log_tijden: dict[tuple[str, int], float] = {}
 _redirect_log_slot = threading.Lock()
+_DNS_CACHE_TTL_SEC = 60.0  # Korte cache voor geverifieerde DNS-resolutie op kaarttegels (#574)
+_dns_cache: dict[tuple[str, int], tuple[float, tuple[str, ...]]] = {}
+_dns_cache_slot = threading.Lock()
 # Gelijk houden met filterFeatureEigenschappen in static/js/app.js (#564)
 _TECH_FEATURE_INFO_VELDEN = frozenset({"geom", "the_geom", "geometry", "bbox", "boundedby"})
 _INFO_BRONTYPES = frozenset({"WMS", "WFS", "lokaal"})
@@ -455,17 +458,68 @@ def _is_publiek_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
-def _resolve_externe_host(host: str, port: int) -> set[str]:
-    """Los een externe hostnaam op naar IP-adressen; fail-closed bij DNS-fouten (#574)."""
+class _DnsResolutieFout(ValueError):
+    """DNS-resolutiefout voor een externe bron; leidt op proxyroutes tot 502 zonder hostnaam."""
+
+
+class _GevalideerdeExterneBron(NamedTuple):
+    verbind_url: str
+    basis_params: list[tuple[str, str]]
+    headers: dict[str, str]
+    extensions: dict[str, Any]
+
+
+def _resolve_externe_host(host: str, port: int, *, gebruik_cache: bool = True) -> tuple[str, ...]:
+    """Los en valideer een externe hostnaam naar publieke IP-adressen; fail-closed bij fouten (#574)."""
+    sleutel = (host, port)
+    if gebruik_cache:
+        nu = time.monotonic()
+        with _dns_cache_slot:
+            gecached = _dns_cache.get(sleutel)
+            if gecached is not None and (nu - gecached[0]) < _DNS_CACHE_TTL_SEC:
+                return gecached[1]
+
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as exc:
-        raise ValueError(f"Hostnaam '{host}' van externe bron kan niet worden opgelost") from exc
+        raise _DnsResolutieFout(f"Hostnaam '{host}' van externe bron kan niet worden opgelost") from exc
 
-    ips = {info[4][0].split("%", 1)[0] for info in infos if info[4] and info[4][0]}
-    if not ips:
-        raise ValueError(f"Hostnaam '{host}' van externe bron leverde geen IP-adres op")
-    return ips
+    opgeloste_ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    gezien: set[str] = set()
+    for info in infos:
+        if not info[4] or not info[4][0]:
+            continue
+        ip_str = info[4][0].split("%", 1)[0]
+        if ip_str in gezien:
+            continue
+        gezien.add(ip_str)
+        try:
+            opgelost_ip = ipaddress.ip_address(ip_str)
+        except ValueError as exc:
+            raise ValueError(f"Ongeldig IP-adres uit DNS-resolutie voor '{host}'") from exc
+        if not _is_publiek_ip(opgelost_ip):
+            raise ValueError(f"Hostnaam '{host}' verwijst naar een niet-openbaar IP-adres")
+        opgeloste_ips.append(_uitpakken_ip(opgelost_ip))
+
+    if not opgeloste_ips:
+        raise _DnsResolutieFout(f"Hostnaam '{host}' van externe bron leverde geen IP-adres op")
+
+    # Preferentie voor IPv4 voorkomt verbindingsfouten op hosts zonder IPv6-egress, binnen één familie in DNS-volgorde
+    geordend = tuple(str(ip) for ip in sorted(opgeloste_ips, key=lambda a: a.version != 4))
+    if gebruik_cache:
+        nu = time.monotonic()
+        with _dns_cache_slot:
+            if len(_dns_cache) > 1000:
+                verlopen = [k for k, (t, _) in _dns_cache.items() if (nu - t) >= _DNS_CACHE_TTL_SEC]
+                for k in verlopen:
+                    _dns_cache.pop(k, None)
+            _dns_cache[sleutel] = (nu, geordend)
+    return geordend
+
+
+def _ip_netloc(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, poort: int, standaard_poort: int) -> str:
+    ip_tekst = f"[{ip}]" if ip.version == 6 else str(ip)
+    return ip_tekst if poort == standaard_poort else f"{ip_tekst}:{poort}"
 
 
 def _controleer_externe_bron_url(
@@ -473,8 +527,9 @@ def _controleer_externe_bron_url(
     *,
     strip_ogc_params: frozenset[str] = frozenset(),
     resolve_dns: bool = True,
-) -> tuple[str, list[tuple[str, str]]]:
-    """Valideer een externe HTTP(S)-bron op SSRF (schema, userinfo, poort 80/443, hostnaam, IP/DNS) (#574)."""
+    gebruik_dns_cache: bool = True,
+) -> _GevalideerdeExterneBron:
+    """Valideer een externe HTTP(S)-bron op SSRF en pin DNS-verbinding op geverifieerd IP (#574)."""
     parts = urlsplit((url or "").strip())
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https") or not parts.hostname:
@@ -488,7 +543,8 @@ def _controleer_externe_bron_url(
     except ValueError as exc:
         raise ValueError("Ongeldige poort in externe bron URL") from exc
 
-    effectieve_poort = poort if poort is not None else (443 if scheme == "https" else 80)
+    standaard_poort = 443 if scheme == "https" else 80
+    effectieve_poort = poort if poort is not None else standaard_poort
     if effectieve_poort not in _TOEGESTANE_EXTERNE_POORTEN:
         raise ValueError("Alleen standaard webpoorten (80/443) zijn toegestaan voor externe bronnen")
 
@@ -501,26 +557,41 @@ def _controleer_externe_bron_url(
     except ValueError:
         ip = None
 
+    headers: dict[str, str] = {}
+    extensions: dict[str, Any] = {}
+    verbind_netloc = parts.netloc
+
     if ip is not None:
         if not _is_publiek_ip(ip):
             raise ValueError("Interne externe bron-host is niet toegestaan")
+        if resolve_dns:
+            verbind_netloc = _ip_netloc(_uitpakken_ip(ip), effectieve_poort, standaard_poort)
     else:
         if "." not in host:
             raise ValueError("Interne hostnaam zonder domein is niet toegestaan")
+        try:
+            ascii_host = host.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise ValueError("Ongeldige externe bron URL") from exc
         if resolve_dns:
-            for ip_str in _resolve_externe_host(host, effectieve_poort):
-                try:
-                    opgelost_ip = ipaddress.ip_address(ip_str)
-                except ValueError as exc:
-                    raise ValueError(f"Ongeldig IP-adres uit DNS-resolutie voor '{host}'") from exc
-                if not _is_publiek_ip(opgelost_ip):
-                    raise ValueError(f"Hostnaam '{host}' verwijst naar een niet-openbaar IP-adres")
+            gevalideerde_ips = _resolve_externe_host(ascii_host, effectieve_poort, gebruik_cache=gebruik_dns_cache)
+            doel_ip = ipaddress.ip_address(gevalideerde_ips[0])
+            verbind_netloc = _ip_netloc(doel_ip, effectieve_poort, standaard_poort)
+            host_header = ascii_host if effectieve_poort == standaard_poort else f"{ascii_host}:{effectieve_poort}"
+            headers = {"Host": host_header}
+            if scheme == "https":
+                extensions = {"sni_hostname": ascii_host}
 
-    basis_url = urlunsplit((scheme, parts.netloc, parts.path, "", ""))
+    verbind_url = urlunsplit((scheme, verbind_netloc, parts.path, "", ""))
     basis_params = [
         (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in strip_ogc_params
     ]
-    return basis_url, basis_params
+    return _GevalideerdeExterneBron(
+        verbind_url=verbind_url,
+        basis_params=basis_params,
+        headers=headers,
+        extensions=extensions,
+    )
 
 
 def _valideer_externe_bron_url(
@@ -528,13 +599,24 @@ def _valideer_externe_bron_url(
     *,
     strip_ogc_params: frozenset[str] = frozenset(),
     resolve_dns: bool = True,
+    gebruik_dns_cache: bool = True,
     laag_id: int | None = None,
     laag_naam: str | None = None,
     operatie: str | None = None,
-) -> tuple[str, list[tuple[str, str]]]:
-    """HTTP-wrapper rond _controleer_externe_bron_url; gooit HTTP 400 bij SSRF- of validatiefout."""
+) -> _GevalideerdeExterneBron:
+    """HTTP-wrapper rond _controleer_externe_bron_url; gooit 502 (DNS op proxy) of 400 (SSRF/validatie)."""
     try:
-        return _controleer_externe_bron_url(url, strip_ogc_params=strip_ogc_params, resolve_dns=resolve_dns)
+        return _controleer_externe_bron_url(
+            url,
+            strip_ogc_params=strip_ogc_params,
+            resolve_dns=resolve_dns,
+            gebruik_dns_cache=gebruik_dns_cache,
+        )
+    except _DnsResolutieFout as exc:
+        if laag_naam is not None and operatie is not None:
+            _log_geweigerde_bron_url(laag_id, laag_naam, operatie, url, str(exc))
+            raise HTTPException(502, f"Externe bron voor {laag_naam} is niet bereikbaar") from exc
+        raise HTTPException(400, str(exc)) from exc
     except ValueError as exc:
         if laag_naam is not None and operatie is not None:
             _log_geweigerde_bron_url(laag_id, laag_naam, operatie, url, str(exc))
@@ -542,8 +624,8 @@ def _valideer_externe_bron_url(
 
 
 async def _fetch_wfs(row) -> dict:
-    """WFS request uitvoeren zonder redirects, met SSRF/DNS-controle en RD→WGS84 transformatie (#574)."""
-    basis_url, basis_params = await run_in_threadpool(
+    """WFS request uitvoeren zonder redirects, met SSRF/DNS-pinning en RD→WGS84 transformatie (#574)."""
+    bron = await run_in_threadpool(
         lambda: _valideer_externe_bron_url(
             row.url,
             strip_ogc_params=_OGC_WFS_PARAMS,
@@ -574,8 +656,10 @@ async def _fetch_wfs(row) -> dict:
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
         _raw_ct, raw_bytes = await _lees_externe_respons(
             client,
-            basis_url,
-            [*basis_params, *wfs_params],
+            bron.verbind_url,
+            [*bron.basis_params, *wfs_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
             laag_id=getattr(row, "id", None),
             laag_naam=row.naam,
             max_bytes=_WFS_MAX_BYTES,
@@ -823,6 +907,8 @@ async def _lees_externe_respons(
     url: str,
     params: list[tuple[str, str]],
     *,
+    headers: dict[str, str] | None = None,
+    extensions: dict[str, Any] | None = None,
     laag_id: int | None,
     laag_naam: str,
     max_bytes: int,
@@ -830,7 +916,13 @@ async def _lees_externe_respons(
 ) -> tuple[str, bytes]:
     """Voer streaming GET-request uit zonder redirects en met limiet op responsgrootte (#530, #574)."""
     try:
-        async with client.stream("GET", url, params=params) as resp:
+        async with client.stream(
+            "GET",
+            url,
+            params=params,
+            headers=headers or None,
+            extensions=extensions or None,
+        ) as resp:
             if 300 <= resp.status_code < 400:
                 _log_geweigerde_redirect(
                     laag_id,
@@ -1036,7 +1128,7 @@ async def proxy_wms_laag(
     if req_op not in ("getmap", "getlegendgraphic"):
         raise HTTPException(400, "Alleen GetMap en GetLegendGraphic worden ondersteund")
 
-    basis_url, basis_params = await run_in_threadpool(
+    bron = await run_in_threadpool(
         lambda: _valideer_externe_bron_url(
             row.url,
             strip_ogc_params=_OGC_WMS_PARAMS,
@@ -1061,8 +1153,10 @@ async def proxy_wms_laag(
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
         raw_ct, content = await _lees_externe_respons(
             client,
-            basis_url,
-            [*basis_params, *wms_params],
+            bron.verbind_url,
+            [*bron.basis_params, *wms_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
             laag_id=laag_id,
             laag_naam=row.naam,
             max_bytes=max_bytes,
@@ -1126,7 +1220,7 @@ async def get_wms_feature_info(
     if crs_norm not in _VALID_WMS_CRS:
         raise HTTPException(400, f"Niet-ondersteund CRS '{crs}'")
 
-    basis_url, basis_params = await run_in_threadpool(
+    bron = await run_in_threadpool(
         lambda: _valideer_externe_bron_url(
             row.url,
             strip_ogc_params=_OGC_WMS_PARAMS,
@@ -1141,8 +1235,10 @@ async def get_wms_feature_info(
         json_params = _bouw_wms_feature_info_params(row, bbox_norm, width, height, i, j, crs_norm, "application/json")
         raw_ct, raw_bytes = await _lees_externe_respons(
             client,
-            basis_url,
-            [*basis_params, *json_params],
+            bron.verbind_url,
+            [*bron.basis_params, *json_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
             laag_id=laag_id,
             laag_naam=row.naam,
             max_bytes=_WMS_FEATURE_INFO_MAX_BYTES,
@@ -1179,8 +1275,10 @@ async def get_wms_feature_info(
         text_params = _bouw_wms_feature_info_params(row, bbox_norm, width, height, i, j, crs_norm, "text/plain")
         text_ct, text_bytes = await _lees_externe_respons(
             client,
-            basis_url,
-            [*basis_params, *text_params],
+            bron.verbind_url,
+            [*bron.basis_params, *text_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
             laag_id=laag_id,
             laag_naam=row.naam,
             max_bytes=_WMS_FEATURE_INFO_MAX_BYTES,
@@ -1394,7 +1492,7 @@ def admin_create_laag(
 ):
     """Nieuwe externe kaartlaag aanmaken."""
     if data.bron_type in _EXTERNE_HTTP_BRONNEN:
-        _valideer_externe_bron_url(data.url, resolve_dns=True)
+        _valideer_externe_bron_url(data.url, resolve_dns=True, gebruik_dns_cache=False)
 
     result = db.execute(
         text("""
@@ -1461,21 +1559,13 @@ def admin_update_laag(
     if not existing:
         raise HTTPException(404, f"Kaartlaag {laag_id} niet gevonden")
 
-    bestaand_bron_type = getattr(existing, "bron_type", None) or (existing[1] if len(existing) > 1 else None)
-    bestaande_url = getattr(existing, "url", None) or (
-        existing[2] if isinstance(existing, tuple) and len(existing) > 2 else None
-    )
-    effectief_bron_type = data.bron_type or bestaand_bron_type
+    effectief_bron_type = data.bron_type or existing.bron_type
     moet_url_valideren = effectief_bron_type in _EXTERNE_HTTP_BRONNEN and (
-        data.url is not None
-        or (
-            data.bron_type is not None
-            and (bestaand_bron_type not in _EXTERNE_HTTP_BRONNEN or bestaande_url is not None)
-        )
+        data.url is not None or data.bron_type is not None
     )
     if moet_url_valideren:
-        te_valideren_url = data.url if data.url is not None else (bestaande_url or "")
-        _valideer_externe_bron_url(te_valideren_url, resolve_dns=True)
+        te_valideren_url = data.url if data.url is not None else (existing.url or "")
+        _valideer_externe_bron_url(te_valideren_url, resolve_dns=True, gebruik_dns_cache=False)
 
     # Dynamische update query opbouwen
     updates = ["updated_at = NOW()"]
