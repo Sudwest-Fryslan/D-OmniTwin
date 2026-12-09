@@ -116,7 +116,11 @@ def test_vendor_mappen_hebben_geldige_package_json():
         pkg_pad = map_pad / "package.json"
         assert pkg_pad.is_file(), f"package.json ontbreekt in {map_pad.relative_to(ROOT)}"
         meta = json.loads(pkg_pad.read_text(encoding="utf-8"))
+        assert set(meta.keys()) == {"name", "version", "license"}, (
+            f"Alleen name/version/license toegestaan in {pkg_pad.relative_to(ROOT)}, gevonden: {sorted(meta.keys())}"
+        )
         assert meta.get("version") == mapversie, f"Versie in {pkg_pad.name} wijkt af van {map_pad.name}"
+        assert meta.get("license"), f"Licentie ontbreekt in {pkg_pad.relative_to(ROOT)}"
         naam = meta.get("name", "")
         assert naam == kortnaam or naam.endswith(f"/{kortnaam}"), (
             f"Pakketnaam '{naam}' in {pkg_pad} past niet bij '{kortnaam}'"
