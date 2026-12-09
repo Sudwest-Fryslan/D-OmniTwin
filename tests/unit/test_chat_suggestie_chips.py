@@ -54,6 +54,7 @@ def _run_chat_js(expressie: str):
     code = "\n\n".join(
         [
             _extract_js_function(bron, "kortChatLabel"),
+            _extract_js_function(bron, "gebiedstypeMeervoud"),
             _extract_js_function(bron, "bouwStartSuggestieChips"),
             _extract_js_function(bron, "bouwVervolgChips"),
             f"console.log(JSON.stringify(({expressie})));",
@@ -234,3 +235,92 @@ def test_startchips_meervoud_werkwoord_en_kompas_dubbele_laad_preventie():
     assert "bron: 'kompas-bekijken'" in chat
     assert "heeftSelectieGeladen" in app
     assert "rechterDockBody.scrollTop = 0" in app
+
+
+def test_gebiedstype_meervoud_en_chips_dragen_type_en_gemeente_mee():
+    assert _run_chat_js("gebiedstypeMeervoud('CBS wijken', 'CBS_WIJK')") == "wijken"
+    assert _run_chat_js("gebiedstypeMeervoud('CBS Buurten', 'CBS_BUURT')") == "buurten"
+    assert _run_chat_js("gebiedstypeMeervoud('BAG woonplaats', 'BAG_WOONPLAATS')") == "gebieden"
+    assert _run_chat_js("gebiedstypeMeervoud('', '')") == "buurten"
+
+    start = _run_chat_js(
+        """
+        bouwStartSuggestieChips({
+            indicatorUuid: '11111111-1111-1111-1111-111111111111',
+            indicatorNaam: 'Bevolkingsdichtheid',
+            gebiedIds: ['WK000100'],
+            gebiedNamen: ['Centrum'],
+            gemeenteCode: '0001',
+            gemeenteNaam: 'Voorbeeldstad',
+            gebiedstypeId: 'wijk-uuid',
+            gebiedstypeNaam: 'CBS wijken',
+            gebiedstypeCode: 'CBS_WIJK',
+        })
+        """
+    )
+    assert "5 laagste wijken" in start[1]["label"]
+    assert start[1]["vraag"] == "Welke 5 wijken in Voorbeeldstad scoren het laagst op Bevolkingsdichtheid?"
+    assert start[2]["gebiedstypeId"] == "wijk-uuid" and start[2]["gemeenteCode"] == "0001"
+    assert start[3]["gebiedstypeId"] == "wijk-uuid" and start[3]["gemeenteCode"] == "0001"
+
+    vervolg = _run_chat_js(
+        """
+        bouwVervolgChips(
+            {
+                intent: 'DATAVRAAG',
+                indicatoren: [{ uuid: '33333333-3333-3333-3333-333333333333', naam: 'Oppervlak groen' }],
+                kaart_actie: {
+                    gebied_ids: ['WK000100'],
+                    gebiedstype_id: 'wijk-uuid',
+                    gemeente_code: '0001',
+                },
+                debug: { gebieden_bron: 'kaart' },
+            },
+            {
+                gebiedIds: ['WK000100'],
+                gebiedstypeId: 'buurt-uuid',
+                gebiedstypeNaam: 'CBS wijken',
+                gebiedstypeCode: 'CBS_WIJK',
+                gemeenteCode: '9999',
+            }
+        )
+        """
+    )
+    # antwoord kaart_actie gaat voor ctx; max 3 chips -> TOON_OP_KAART, OPEN_KOMPAS, MAAK_RAPPORT
+    assert [c["type"] for c in vervolg] == ["TOON_OP_KAART", "OPEN_KOMPAS", "MAAK_RAPPORT"]
+    for chip in vervolg:
+        assert chip["gebiedstypeId"] == "wijk-uuid"
+        assert chip["gemeenteCode"] == "0001"
+
+
+def test_577_maak_rapport_laat_kaart_ongemoeid_en_chips_herbruikbaar():
+    chat = CHAT_JS.read_text(encoding="utf-8")
+    app = APP_JS.read_text(encoding="utf-8")
+    kompas = (ROOT / "static" / "js" / "kompas.js").read_text(encoding="utf-8")
+    css = STYLES_CSS.read_text(encoding="utf-8")
+
+    # K1: MAAK_RAPPORT wist geen selectie/groepen op de kaart en gebruikt state.currentGemeenteCode
+    maak_rapport_blok = app[
+        app.index("window.EventBus.on('MAAK_RAPPORT'") : app.index("window.EventBus.on('MAAK_RAPPORT'") + 700
+    ]
+    assert "clearGebiedSelection" not in maak_rapport_blok
+    assert "selectedGebiedIds.add" not in maak_rapport_blok
+    assert "state.gemeenteCode" not in app
+
+    # K2: _maakChipKnop & context versturen gebiedstype en gemeente
+    assert "btn.dataset.gebiedstypeId = chip.gebiedstypeId" in chat
+    assert "btn.dataset.gemeenteCode = chip.gemeenteCode" in chat
+    assert "context.huidig_gebiedstype_id" in chat
+    assert "window.EventBus.on('GEBIEDSTYPE_GEWIJZIGD'" in chat
+
+    # B7: geen gedwongen Kompas-tabwissel als openKompas: false
+    assert "openKompas: false" in chat
+    assert "data?.openKompas === false" in app
+    assert "data.openKompas !== false" in kompas
+
+    # B8: geactiveerde chips blijven herklikbaar en respecteren isLoading
+    assert "this.isLoading" in chat
+    for selector in (".chat-actie-btn.actie-activated", ".chat-suggestie-chip.actie-activated"):
+        start = css.index(selector)
+        einde = css.index("}", start)
+        assert "pointer-events: none" not in css[start:einde]

@@ -352,7 +352,15 @@ def datavraag_acties(resultaat: dict[str, Any]) -> list[ActieKnop]:
                 gemeente_code=gemeente_code,
             )
         )
-        acties.append(ActieKnop(type="MAAK_RAPPORT", label="📄 Rapport", gebied_ids=gebied_ids))
+        acties.append(
+            ActieKnop(
+                type="MAAK_RAPPORT",
+                label="📄 Rapport",
+                gebied_ids=gebied_ids,
+                gebiedstype_id=gebiedstype_id,
+                gemeente_code=gemeente_code,
+            )
+        )
     return acties
 
 

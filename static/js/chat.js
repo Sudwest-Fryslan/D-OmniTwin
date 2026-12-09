@@ -19,6 +19,18 @@ function kortChatLabel(tekst, maxLen = 32) {
 }
 
 /**
+ * Geeft het Nederlandse meervoudswoord voor een gebiedstype ('wijken', 'buurten', 'kernen', 'gebieden').
+ */
+function gebiedstypeMeervoud(naam = '', code = '') {
+    const c = String(code || '').toUpperCase();
+    const n = String(naam || '').trim();
+    if (c.includes('WIJK') || /\bwijk(en)?\b/i.test(n)) return 'wijken';
+    if (c.includes('BUURT') || /\bbuurt(en)?\b/i.test(n)) return 'buurten';
+    if (/\bkern(en)?\b/i.test(n)) return 'kernen';
+    return n ? 'gebieden' : 'buurten';
+}
+
+/**
  * Bouwt contextuele start-chips op basis van de actieve kaart- en selectiestatus (#445).
  * Geen hardcoded plaats- of indicatornamen (ADR 0007): alles komt uit de actuele state.
  */
@@ -27,8 +39,11 @@ function bouwStartSuggestieChips(ctx = {}) {
     const indicatorNaam = ctx.indicatorNaam ? String(ctx.indicatorNaam).trim() : '';
     const gebiedIds = Array.isArray(ctx.gebiedIds) ? ctx.gebiedIds.map(String).filter(Boolean) : [];
     const gebiedNamen = Array.isArray(ctx.gebiedNamen) ? ctx.gebiedNamen.map(String).filter(Boolean) : [];
+    const gemeenteCode = ctx.gemeenteCode ? String(ctx.gemeenteCode) : '';
     const gemeenteNaam = ctx.gemeenteNaam ? String(ctx.gemeenteNaam).trim() : '';
     const gemeenteSuffix = gemeenteNaam && !gemeenteNaam.startsWith('code ') ? ` in ${gemeenteNaam}` : '';
+    const gebiedstypeId = ctx.gebiedstypeId ? String(ctx.gebiedstypeId) : '';
+    const typeMeervoud = gebiedstypeMeervoud(ctx.gebiedstypeNaam, ctx.gebiedstypeCode);
 
     const heeftIndicator = Boolean(indicatorUuid && indicatorNaam);
     const heeftGebied = gebiedIds.length > 0;
@@ -56,9 +71,9 @@ function bouwStartSuggestieChips(ctx = {}) {
         });
         chips.push({
             type: 'VRAAG',
-            label: `📉 5 laagste buurten op ${indLabel}`,
-            title: `Bekijk de 5 buurten met de laagste waarde voor ${indicatorNaam}`,
-            vraag: `Welke 5 buurten${gemeenteSuffix} scoren het laagst op ${indicatorNaam}?`,
+            label: `📉 5 laagste ${typeMeervoud} op ${indLabel}`,
+            title: `Bekijk de 5 ${typeMeervoud} met de laagste waarde voor ${indicatorNaam}`,
+            vraag: `Welke 5 ${typeMeervoud}${gemeenteSuffix} scoren het laagst op ${indicatorNaam}?`,
             extraContext: {
                 gebruik_actieve_indicator: true,
                 huidige_indicator_uuid: indicatorUuid,
@@ -70,19 +85,23 @@ function bouwStartSuggestieChips(ctx = {}) {
             label: `🧭 Open Kompas voor ${buurtLabel}`,
             title: 'Open het D-Omni Kompas voor de geselecteerde gebieden',
             gebiedIds,
+            gebiedstypeId,
+            gemeenteCode,
         });
         chips.push({
             type: 'MAAK_RAPPORT',
             label: `📄 Kies rapport voor ${buurtLabel}`,
             title: 'Open de rapportkeuze voor de geselecteerde gebieden',
             gebiedIds,
+            gebiedstypeId,
+            gemeenteCode,
         });
     } else if (heeftIndicator) {
         chips.push({
             type: 'VRAAG',
-            label: `📉 5 laagste buurten op ${indLabel}`,
-            title: `Bekijk de 5 buurten met de laagste waarde voor ${indicatorNaam}`,
-            vraag: `Welke 5 buurten${gemeenteSuffix} scoren het laagst op ${indicatorNaam}?`,
+            label: `📉 5 laagste ${typeMeervoud} op ${indLabel}`,
+            title: `Bekijk de 5 ${typeMeervoud} met de laagste waarde voor ${indicatorNaam}`,
+            vraag: `Welke 5 ${typeMeervoud}${gemeenteSuffix} scoren het laagst op ${indicatorNaam}?`,
             extraContext: {
                 gebruik_actieve_indicator: true,
                 huidige_indicator_uuid: indicatorUuid,
@@ -90,9 +109,9 @@ function bouwStartSuggestieChips(ctx = {}) {
         });
         chips.push({
             type: 'VRAAG',
-            label: `📈 5 hoogste buurten op ${indLabel}`,
-            title: `Bekijk de 5 buurten met de hoogste waarde voor ${indicatorNaam}`,
-            vraag: `Welke 5 buurten${gemeenteSuffix} scoren het hoogst op ${indicatorNaam}?`,
+            label: `📈 5 hoogste ${typeMeervoud} op ${indLabel}`,
+            title: `Bekijk de 5 ${typeMeervoud} met de hoogste waarde voor ${indicatorNaam}`,
+            vraag: `Welke 5 ${typeMeervoud}${gemeenteSuffix} scoren het hoogst op ${indicatorNaam}?`,
             extraContext: {
                 gebruik_actieve_indicator: true,
                 huidige_indicator_uuid: indicatorUuid,
@@ -111,12 +130,16 @@ function bouwStartSuggestieChips(ctx = {}) {
             label: `🧭 Open Kompas voor ${buurtLabel}`,
             title: 'Open het D-Omni Kompas voor de geselecteerde gebieden',
             gebiedIds,
+            gebiedstypeId,
+            gemeenteCode,
         });
         chips.push({
             type: 'MAAK_RAPPORT',
             label: `📄 Kies rapport voor ${buurtLabel}`,
             title: 'Open de rapportkeuze voor de geselecteerde gebieden',
             gebiedIds,
+            gebiedstypeId,
+            gemeenteCode,
         });
         chips.push({
             type: 'VRAAG',
@@ -158,6 +181,13 @@ function bouwVervolgChips(response = {}, ctx = {}) {
         : [];
     const ctxGebieden = Array.isArray(ctx.gebiedIds) ? ctx.gebiedIds.map(String).filter(Boolean) : [];
     const gebiedIds = antwoordGebieden.length > 0 ? antwoordGebieden : ctxGebieden;
+    const gebiedstypeId = antwoordGebieden.length > 0
+        ? String(response.kaart_actie?.gebiedstype_id || ctx.gebiedstypeId || '')
+        : String(ctx.gebiedstypeId || '');
+    const gemeenteCode = antwoordGebieden.length > 0
+        ? String(response.kaart_actie?.gemeente_code || ctx.gemeenteCode || '')
+        : String(ctx.gemeenteCode || '');
+    const typeMeervoud = gebiedstypeMeervoud(ctx.gebiedstypeNaam, ctx.gebiedstypeCode);
 
     const indicatoren = Array.isArray(response.indicatoren) ? response.indicatoren : [];
     const eersteInd = indicatoren[0] || null;
@@ -171,6 +201,8 @@ function bouwVervolgChips(response = {}, ctx = {}) {
             indicatorUuid: String(eersteInd.uuid),
             indicatorNaam: String(eersteInd.naam),
             gebiedIds: antwoordGebieden,
+            gebiedstypeId,
+            gemeenteCode,
         });
     }
 
@@ -180,6 +212,8 @@ function bouwVervolgChips(response = {}, ctx = {}) {
             label: '🧭 Open Kompas',
             title: 'Open het D-Omni Kompas voor deze selectie',
             gebiedIds,
+            gebiedstypeId,
+            gemeenteCode,
         });
     }
 
@@ -189,6 +223,8 @@ function bouwVervolgChips(response = {}, ctx = {}) {
             label: '📄 Kies rapport',
             title: 'Open de rapportkeuze voor deze selectie',
             gebiedIds,
+            gebiedstypeId,
+            gemeenteCode,
         });
     }
 
@@ -208,9 +244,9 @@ function bouwVervolgChips(response = {}, ctx = {}) {
         const gemSuffix = gemNaam && !gemNaam.startsWith('code ') ? ` in ${gemNaam}` : '';
         chips.push({
             type: 'VRAAG',
-            label: `📉 5 laagste buurten op ${kortChatLabel(topInd.naam, 28)}`,
-            title: `Bekijk de 5 laagste buurten voor ${topInd.naam}`,
-            vraag: `Welke 5 buurten${gemSuffix} scoren het laagst op ${topInd.naam}?`,
+            label: `📉 5 laagste ${typeMeervoud} op ${kortChatLabel(topInd.naam, 28)}`,
+            title: `Bekijk de 5 laagste ${typeMeervoud} voor ${topInd.naam}`,
+            vraag: `Welke 5 ${typeMeervoud}${gemSuffix} scoren het laagst op ${topInd.naam}?`,
             extraContext: {
                 gebruik_actieve_indicator: true,
                 huidige_indicator_uuid: topInd.uuid,
@@ -590,6 +626,11 @@ class ChatPanel {
         const thema = btn.dataset.thema;
         const gebiedIds = (btn.dataset.gebiedIds || '').split(',').filter(Boolean);
 
+        // #577 (B8): voorkom dat een vraag-chip als ✅ dood wordt gemarkeerd terwijl een verzoek loopt
+        if ((type === 'VRAAG' || type === 'SEND_MESSAGE') && this.isLoading) {
+            return;
+        }
+
         console.log(`🎯 Chat actie: ${type}`, { 
             uuid, 
             gemeente: btn.dataset.gemeenteCode,
@@ -613,12 +654,13 @@ class ChatPanel {
                         gebiedstypeId: btn.dataset.gebiedstypeId || null, gemeenteCode: btn.dataset.gemeenteCode || null,
                         uuid: uuid || null,
                         zoom: true,
-                        name: btn.dataset.indicatorNaam || originalText.replace(/^[🗺📋📄\s\uFE0F]+/, '').replace(/^Toon( op kaart)?: /, '')
+                        name: btn.dataset.indicatorNaam || originalText.replace(/^[🗺📋📄✅\s\uFE0F]+/, '').replace(/^Toon( op kaart)?: /, '')
                     });
                 } else if (uuid && window.EventBus) {
                     window.EventBus.emit('INDICATOR_SELECTED', {
                         uuid: uuid,
-                        name: btn.dataset.indicatorNaam || originalText.replace(/^[🗺📋📄\s\uFE0F]+/, '').replace(/^Toon( op kaart)?: /, '')
+                        name: btn.dataset.indicatorNaam || originalText.replace(/^[🗺📋📄✅\s\uFE0F]+/, '').replace(/^Toon( op kaart)?: /, ''),
+                        openKompas: false,
                     });
                 }
                 break;
@@ -627,7 +669,8 @@ class ChatPanel {
                 if (uuid && window.EventBus) {
                     window.EventBus.emit('INDICATOR_SELECTED', {
                         uuid: uuid,
-                        name: btn.dataset.indicatorNaam || originalText.replace(/^[🗺📋📄\s\uFE0F]+/, '')
+                        name: btn.dataset.indicatorNaam || originalText.replace(/^[🗺📋📄✅\s\uFE0F]+/, ''),
+                        openKompas: false,
                     });
                 }
                 break;
@@ -642,6 +685,8 @@ class ChatPanel {
                     window.EventBus.emit('MAAK_RAPPORT', {
                         ids: geselecteerd,
                         thema: thema || null,
+                        gebiedstypeId: btn.dataset.gebiedstypeId || null,
+                        gemeenteCode: btn.dataset.gemeenteCode || null,
                     });
                 } else if (geselecteerd.length === 0) {
                     window.open('/rapport/benchmark', '_blank', 'noopener,noreferrer');
@@ -780,7 +825,8 @@ class ChatPanel {
         if (uuid && window.EventBus) {
             window.EventBus.emit('INDICATOR_SELECTED', {
                 uuid: uuid,
-                name: naam
+                name: naam,
+                openKompas: false,
             });
 
             // Markeer als actief
@@ -805,6 +851,9 @@ class ChatPanel {
         const gemeenteNaam = typeof window.getActieveGemeenteNaam === 'function'
             ? window.getActieveGemeenteNaam()
             : null;
+        const gtInfo = typeof window.getActiefGebiedstypeInfo === 'function'
+            ? window.getActiefGebiedstypeInfo()
+            : null;
         return {
             indicatorUuid: st.currentIndicator ? String(st.currentIndicator) : '',
             indicatorNaam: st.currentIndicatorNaam ? String(st.currentIndicatorNaam) : '',
@@ -812,6 +861,9 @@ class ChatPanel {
             gebiedNamen: Array.isArray(gebiedNamen) ? gebiedNamen : [],
             gemeenteCode,
             gemeenteNaam: gemeenteNaam || '',
+            gebiedstypeId: gtInfo?.id || (st.currentGebiedstype ? String(st.currentGebiedstype) : ''),
+            gebiedstypeNaam: gtInfo?.naam || '',
+            gebiedstypeCode: gtInfo?.code || '',
         };
     }
 
@@ -825,6 +877,8 @@ class ChatPanel {
         if (opts.dynamicStart) btn.dataset.dynamicChip = 'true';
         if (chip.indicatorUuid) btn.dataset.uuid = chip.indicatorUuid;
         if (chip.indicatorNaam) btn.dataset.indicatorNaam = chip.indicatorNaam;
+        if (chip.gebiedstypeId) btn.dataset.gebiedstypeId = chip.gebiedstypeId;
+        if (chip.gemeenteCode) btn.dataset.gemeenteCode = chip.gemeenteCode;
         if (Array.isArray(chip.gebiedIds) && chip.gebiedIds.length > 0) {
             btn.dataset.gebiedIds = chip.gebiedIds.join(',');
         }
@@ -845,7 +899,7 @@ class ChatPanel {
         this.contextBarEl.textContent = '';
 
         const pills = [];
-        if (ctx.indicatorNaam) {
+        if (ctx.indicatorUuid && ctx.indicatorNaam) {
             pills.push({ tekst: `📊 ${kortChatLabel(ctx.indicatorNaam, 34)}`, title: `Actieve indicator: ${ctx.indicatorNaam}` });
         }
         if (ctx.gebiedIds.length === 1) {
@@ -928,6 +982,7 @@ class ChatPanel {
             window.EventBus.on('SELECTIE_GEWIJZIGD', ververs);
             window.EventBus.on('KAARTDATA_GELADEN', ververs);
             window.EventBus.on('GEMEENTE_GEWIJZIGD', ververs);
+            window.EventBus.on('GEBIEDSTYPE_GEWIJZIGD', ververs);
         }
     }
 
@@ -952,6 +1007,9 @@ class ChatPanel {
         }
         if (window.state?.currentGemeenteCode) {
             context.huidige_gemeente_code = window.state.currentGemeenteCode;
+        }
+        if (window.state?.currentGebiedstype) {
+            context.huidig_gebiedstype_id = String(window.state.currentGebiedstype);
         }
         return context;
     }
