@@ -3089,8 +3089,7 @@ textarea {
 }
 
 .chat-actie-btn.actie-activated {
-  opacity: 0.55;
-  pointer-events: none;
+  opacity: 0.85;
   border-color: var(--color-success);
 }
 
@@ -4662,6 +4661,16 @@ textarea {
   color: var(--text-secondary);
 }
 
+.rapport-dialoog-noot {
+  margin: -0.75rem 0 1rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--border-radius-sm);
+  border-left: 3px solid var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 8%, var(--tint-subtle));
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
 .rapport-keuzes {
   display: flex;
   flex-direction: column;
@@ -5361,8 +5370,7 @@ dialog#meld-dialoog::backdrop {
 }
 
 .chat-suggestie-chip.actie-activated {
-  opacity: 0.55;
-  pointer-events: none;
+  opacity: 0.85;
   border-color: var(--color-success);
 }
 

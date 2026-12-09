@@ -951,6 +951,17 @@ function zetGemeente(code, naamOptioneel = null, herlaadKaart = true) {
 
 window.getActieveGemeenteNaam = () => (state.currentGemeenteCode ? gemeenteNaam(state.currentGemeenteCode) : null);
 
+window.getActiefGebiedstypeInfo = () => {
+    const id = state.currentGebiedstype ? String(state.currentGebiedstype) : '';
+    const select = document.getElementById('gebiedstype-select');
+    const opt = id && select ? Array.from(select.options).find(o => o.value === id) : null;
+    return {
+        id,
+        naam: opt?.textContent?.trim() || '',
+        code: opt?.dataset?.code || '',
+    };
+};
+
 async function loadGemeenten() {
     const info = document.getElementById('gemeente-info');
 
@@ -4118,6 +4129,7 @@ function populateIndicatorSelect(indicatoren) {
             : `${ind.naam} (geen data)`;
 
         if (ind.toegang === 'intern') option.textContent += ' · intern';  // #254: alleen na inloggen
+        option.dataset.naam = ind.naam;
         option.dataset.coverage = coverage;
         option.dataset.eenheid = ind.eenheid || '';
 
@@ -4393,7 +4405,11 @@ function maakFactsheetKeuzeKnop(id, ondertitel, onClick) {
 /**
  * Sprint 8D: Rapport type keuze modal — Gebiedsdossier vs Benchmark
  */
-function openRapportTypeModal(gebiedId, baseUrl) {
+function openRapportTypeModal(gebiedId, baseUrl, opts = {}) {
+    const gebruikKaartSelectie = opts.gebruikKaartSelectie !== false;
+    const actieveDeelgebiedNaam = gebruikKaartSelectie ? state.selectedDeelgebiedNaam : null;
+    const gemeenteCode = opts.gemeenteCode || state.currentGemeenteCode;
+
     const modal = document.createElement('div');
     modal.id = 'rapport-type-modal';
     modal.className = 'rapport-dialoog-overlay';
@@ -4403,9 +4419,10 @@ function openRapportTypeModal(gebiedId, baseUrl) {
             <p class="rapport-dialoog-intro">
                 Welk rapport wil je genereren?
             </p>
+            ${opts.bronTekst ? `<p class="rapport-dialoog-noot">${escapeHtml(opts.bronTekst)}</p>` : ''}
             <div class="rapport-keuzes">
-                ${state.selectedDeelgebiedNaam ? `
-                <button id="rapport-modal-deelgebied-single" class="rapport-keuze">🏘️ Woonplaatsanalyse (${escapeHtml(state.selectedDeelgebiedNaam)})<br>
+                ${actieveDeelgebiedNaam ? `
+                <button id="rapport-modal-deelgebied-single" class="rapport-keuze">🏘️ Woonplaatsanalyse (${escapeHtml(actieveDeelgebiedNaam)})<br>
                     <span>
                         Gewogen stadsbrede analyse per thema
                     </span>
@@ -4439,9 +4456,11 @@ function openRapportTypeModal(gebiedId, baseUrl) {
             'rapport-modal-factsheet',
             'Compact overzicht op Kompas-thema\'s, percentielklassen en trends',
             () => {
-                const ids = state.selectedGebiedIds.size > 0 ? Array.from(state.selectedGebiedIds) : [gebiedId];
-                const naam = state.selectedDeelgebiedNaam ? `&naam=${encodeURIComponent(state.selectedDeelgebiedNaam)}` : '';
-                const gemeente = state.gemeenteCode ? `&gemeente=${encodeURIComponent(state.gemeenteCode)}` : '';
+                const ids = gebruikKaartSelectie && state.selectedGebiedIds.size > 0
+                    ? Array.from(state.selectedGebiedIds)
+                    : [gebiedId];
+                const naam = actieveDeelgebiedNaam ? `&naam=${encodeURIComponent(actieveDeelgebiedNaam)}` : '';
+                const gemeente = gemeenteCode ? `&gemeente=${encodeURIComponent(gemeenteCode)}` : '';
                 const gebieden = ids.map(encodeURIComponent).join(',');
                 window.open(`${baseUrl}/rapport/factsheet?gebieden=${gebieden}${naam}${gemeente}`, '_blank', 'noopener,noreferrer');
                 sluit();
@@ -4451,12 +4470,14 @@ function openRapportTypeModal(gebiedId, baseUrl) {
     }
 
     document.getElementById('rapport-modal-deelgebied-single')?.addEventListener('click', () => {
-        const ids = Array.from(state.selectedGebiedIds).length > 0 ? Array.from(state.selectedGebiedIds) : [gebiedId];
-        const naam = encodeURIComponent(state.selectedDeelgebiedNaam);
+        const ids = gebruikKaartSelectie && Array.from(state.selectedGebiedIds).length > 0
+            ? Array.from(state.selectedGebiedIds)
+            : [gebiedId];
+        const naam = encodeURIComponent(actieveDeelgebiedNaam || '');
         // Zonder gekozen gemeente kiest de backend die van de eigen organisatie (#231)
-        const gemeente = state.gemeenteCode ? `&gemeente=${encodeURIComponent(state.gemeenteCode)}` : '';
+        const gemeente = gemeenteCode ? `&gemeente=${encodeURIComponent(gemeenteCode)}` : '';
         let extraParams = '';
-        if (state.selectedGroepen && state.selectedGroepen.length > 0 && state.selectedLaagId) {
+        if (gebruikKaartSelectie && state.selectedGroepen && state.selectedGroepen.length > 0 && state.selectedLaagId) {
             extraParams += `&laag_id=${state.selectedLaagId}`;
             const woonplaatsen = state.selectedGroepen.map(g => encodeURIComponent(g.naam)).join(',');
             extraParams += `&woonplaatsen=${woonplaatsen}`;
@@ -4482,8 +4503,14 @@ function openRapportTypeModal(gebiedId, baseUrl) {
 /**
  * Multi-select rapport keuze modal — Benchmark vs Multi-Gebiedsdossier
  */
-function openMultiSelectRapportModal(ids, baseUrl) {
-    const deelgebiedNaam = state.selectedDeelgebiedNaam || `${ids.length} buurten`;
+function openMultiSelectRapportModal(ids, baseUrl, opts = {}) {
+    const gebruikKaartSelectie = opts.gebruikKaartSelectie !== false;
+    const actieveGroepen = gebruikKaartSelectie ? (state.selectedGroepen || []) : [];
+    const actieveLaagId = gebruikKaartSelectie ? state.selectedLaagId : null;
+    const actieveDeelgebiedNaam = gebruikKaartSelectie ? state.selectedDeelgebiedNaam : null;
+    const deelgebiedNaam = actieveDeelgebiedNaam || `${ids.length} gebieden`;
+    const gemeenteCode = opts.gemeenteCode || state.currentGemeenteCode;
+
     const modal = document.createElement('div');
     modal.id = 'rapport-type-modal';
     modal.className = 'rapport-dialoog-overlay';
@@ -4491,8 +4518,9 @@ function openMultiSelectRapportModal(ids, baseUrl) {
         <div class="rapport-dialoog rapport-dialoog--breed">
             <h3 id="rapport-modal-titel">Kies Rapport Type</h3>
             <p class="rapport-dialoog-intro">
-                ${ids.length} gebieden geselecteerd ${state.selectedDeelgebiedNaam ? `(${escapeHtml(state.selectedDeelgebiedNaam)})` : ''}
+                ${ids.length} gebieden geselecteerd ${actieveDeelgebiedNaam ? `(${escapeHtml(actieveDeelgebiedNaam)})` : ''}
             </p>
+            ${opts.bronTekst ? `<p class="rapport-dialoog-noot">${escapeHtml(opts.bronTekst)}</p>` : ''}
             <div class="rapport-keuzes">
                 <button id="rapport-modal-deelgebied" class="rapport-keuze">🏘️ Woonplaats- & Deelgebiedsanalyse<br>
                     <span>
@@ -4529,7 +4557,7 @@ function openMultiSelectRapportModal(ids, baseUrl) {
             () => {
                 const gebiedenParam = ids.map(encodeURIComponent).join(',');
                 const naam = deelgebiedNaam ? `&naam=${encodeURIComponent(deelgebiedNaam)}` : '';
-                const gemeente = state.gemeenteCode ? `&gemeente=${encodeURIComponent(state.gemeenteCode)}` : '';
+                const gemeente = gemeenteCode ? `&gemeente=${encodeURIComponent(gemeenteCode)}` : '';
                 window.open(`${baseUrl}/rapport/factsheet?gebieden=${gebiedenParam}${naam}${gemeente}`, '_blank', 'noopener,noreferrer');
                 sluit();
             }
@@ -4541,11 +4569,11 @@ function openMultiSelectRapportModal(ids, baseUrl) {
         const gebiedenParam = ids.join(',');
         const naam = encodeURIComponent(deelgebiedNaam);
         // Zonder gekozen gemeente kiest de backend die van de eigen organisatie (#231)
-        const gemeente = state.gemeenteCode ? `&gemeente=${encodeURIComponent(state.gemeenteCode)}` : '';
+        const gemeente = gemeenteCode ? `&gemeente=${encodeURIComponent(gemeenteCode)}` : '';
         let extraParams = '';
-        if (state.selectedGroepen && state.selectedGroepen.length > 0 && state.selectedLaagId) {
-            extraParams += `&laag_id=${state.selectedLaagId}`;
-            const woonplaatsen = state.selectedGroepen.map(g => encodeURIComponent(g.naam)).join(',');
+        if (actieveGroepen.length > 0 && actieveLaagId) {
+            extraParams += `&laag_id=${actieveLaagId}`;
+            const woonplaatsen = actieveGroepen.map(g => encodeURIComponent(g.naam)).join(',');
             extraParams += `&woonplaatsen=${woonplaatsen}`;
         }
         window.open(`${baseUrl}/rapport/deelgebied?gebieden=${gebiedenParam}&naam=${naam}${gemeente}${extraParams}`, '_blank', 'noopener,noreferrer');
@@ -4561,9 +4589,9 @@ function openMultiSelectRapportModal(ids, baseUrl) {
         const naam = encodeURIComponent(deelgebiedNaam);
         // Sprint 18 Track C: extra params voor woonplaatslaag in rapport
         let extraParams = '';
-        if (state.selectedGroepen.length > 0 && state.selectedLaagId) {
-            extraParams += `&laag_id=${state.selectedLaagId}`;
-            const woonplaatsen = state.selectedGroepen.map(g => encodeURIComponent(g.naam)).join(',');
+        if (actieveGroepen.length > 0 && actieveLaagId) {
+            extraParams += `&laag_id=${actieveLaagId}`;
+            const woonplaatsen = actieveGroepen.map(g => encodeURIComponent(g.naam)).join(',');
             extraParams += `&woonplaatsen=${woonplaatsen}`;
         }
         window.open(`${baseUrl}/rapport/multi-gebied?gebieden=${gebiedenParam}&naam=${naam}${extraParams}`, '_blank', 'noopener,noreferrer');
@@ -4573,9 +4601,9 @@ function openMultiSelectRapportModal(ids, baseUrl) {
         const gebiedenParam = ids.join(',');
         const naam = encodeURIComponent(deelgebiedNaam);
         let extraParams = '';
-        if (state.selectedGroepen.length > 0 && state.selectedLaagId) {
-            extraParams += `&laag_id=${state.selectedLaagId}`;
-            const woonplaatsen = state.selectedGroepen.map(g => encodeURIComponent(g.naam)).join(',');
+        if (actieveGroepen.length > 0 && actieveLaagId) {
+            extraParams += `&laag_id=${actieveLaagId}`;
+            const woonplaatsen = actieveGroepen.map(g => encodeURIComponent(g.naam)).join(',');
             extraParams += `&woonplaatsen=${woonplaatsen}`;
         }
         window.open(`${baseUrl}/rapport/thema-analyse?gebieden=${gebiedenParam}&naam=${naam}${extraParams}`, '_blank', 'noopener,noreferrer');
@@ -4956,8 +4984,9 @@ function initRechterDock() {
         }
     });
 
-    // EventBus koppeling voor indicator selectie
-    window.EventBus?.on('INDICATOR_SELECTED', () => {
+    // EventBus koppeling voor indicator selectie (blijf in chat als openKompas: false)
+    window.EventBus?.on('INDICATOR_SELECTED', (data) => {
+        if (data?.openKompas === false) return;
         openRechterDock('kompas', false, true);
     });
 
@@ -5081,6 +5110,9 @@ function setupEventListeners() {
         }
         state.currentGebiedstype = selectedId || null;
         state.currentIndicator = null;
+        state.currentIndicatorNaam = null;
+        window.EventBus?.emit('INDICATOR_CLEARED');
+        window.EventBus?.emit('GEBIEDSTYPE_GEWIJZIGD', { id: state.currentGebiedstype });
         const btn = document.getElementById('toon-kaart-btn');
         if (btn) btn.disabled = true;
 
@@ -5128,7 +5160,9 @@ function setupEventListeners() {
         if (selectedId) {
             const selectedOption = e.target.options[e.target.selectedIndex];
             const coverage = selectedOption.dataset.coverage;
-            state.currentIndicatorNaam = selectedOption.text;
+            const schoneNaam = selectedOption.dataset.naam
+                || selectedOption.text.replace(/\s*\([^)]*\)(?:\s*·\s*intern)?$/, '').trim();
+            state.currentIndicatorNaam = schoneNaam;
             state.currentIndicatorThemas = [];
             state.actiefKompasThema = null;
             state.actiefKompasNodeType = null;
@@ -5139,7 +5173,7 @@ function setupEventListeners() {
                 coverage ? `${coverage} gebieden met data` : 'Data beschikbaarheid onbekend';
             updateAanbevolenExterneLagen();
             if (window.EventBus) {
-                window.EventBus.emit('INDICATOR_SELECTED', { uuid: selectedId, name: selectedOption.text });
+                window.EventBus.emit('INDICATOR_SELECTED', { uuid: selectedId, name: schoneNaam });
             }
         } else {
             state.currentIndicatorNaam = null;
@@ -5150,6 +5184,7 @@ function setupEventListeners() {
             state.actiefKompasSecundaireThemas = [];
             state.actiefKompasThemaIndicatoren = [];
             updateAanbevolenExterneLagen();
+            window.EventBus?.emit('INDICATOR_CLEARED');
         }
 
         updateButtonState();
@@ -5260,7 +5295,7 @@ function setupEventListeners() {
     }
 
     // Helper: open de rapportkeuze-modal voor 1 of meerdere gebieden, of de tab Rapport & Export bij lege selectie (#445)
-    function openRapportKeuzeVoorGebieden(ids) {
+    function openRapportKeuzeVoorGebieden(ids, opts = {}) {
         const geldigeIds = Array.isArray(ids) ? ids.filter(Boolean) : [];
         if (geldigeIds.length === 0) {
             openRechterDock('rapport', false, true);
@@ -5268,9 +5303,9 @@ function setupEventListeners() {
         }
         const baseUrl = '';
         if (geldigeIds.length > 1) {
-            openMultiSelectRapportModal(geldigeIds, baseUrl);
+            openMultiSelectRapportModal(geldigeIds, baseUrl, opts);
         } else {
-            openRapportTypeModal(geldigeIds[0], baseUrl);
+            openRapportTypeModal(geldigeIds[0], baseUrl, opts);
         }
     }
 
@@ -5484,6 +5519,9 @@ function setupEventListeners() {
             // Update state
             state.currentGebiedstype = matchedId;
             state.currentIndicator = null;
+            state.currentIndicatorNaam = null;
+            window.EventBus?.emit('INDICATOR_CLEARED');
+            window.EventBus?.emit('GEBIEDSTYPE_GEWIJZIGD', { id: matchedId });
             
             // Load indicatoren for this type
             await loadIndicatoren(matchedId);
@@ -5520,7 +5558,9 @@ function setupEventListeners() {
                     select.value = data.gebiedstypeId;
                     state.currentGebiedstype = data.gebiedstypeId;
                     state.currentIndicator = null;
+                    state.currentIndicatorNaam = null;
                     await loadIndicatoren(data.gebiedstypeId);
+                    window.EventBus?.emit('GEBIEDSTYPE_GEWIJZIGD', { id: data.gebiedstypeId });
                 }
             }
             const idInHuidigeKaart = state.currentData?.features?.some(f => ids.includes(f.properties?.id ?? f.id));
@@ -5564,21 +5604,21 @@ function setupEventListeners() {
             console.log(`✅ Chat: ${ids.length} gebied(en) geselecteerd`, ids);
         });
 
-        // #445: Chat -> Rapportkeuze-modal (gebruiker kiest zelf het rapporttype)
+        // #445 / #577: Chat -> Rapportkeuze-modal zonder de kaartselectie of woonplaatsgroepen te overschrijven
         window.EventBus.on('MAAK_RAPPORT', (data) => {
             const gevraagd = Array.isArray(data?.ids) ? data.ids.filter(Boolean) : [];
             const doelIds = gevraagd.length > 0 ? gevraagd : [...state.selectedGebiedIds];
-            if (gevraagd.length > 0) {
-                const huidig = [...state.selectedGebiedIds];
-                const isGelijk = huidig.length === doelIds.length && doelIds.every(id => state.selectedGebiedIds.has(id));
-                if (!isGelijk) {
-                    clearGebiedSelection();
-                    doelIds.forEach(id => state.selectedGebiedIds.add(id));
-                    updateSelectionUI();
-                    updateButtonState();
-                }
-            }
-            openRapportKeuzeVoorGebieden(doelIds);
+            const huidig = [...state.selectedGebiedIds];
+            const isGelijk = doelIds.length > 0
+                && huidig.length === doelIds.length
+                && doelIds.every(id => state.selectedGebiedIds.has(id));
+            openRapportKeuzeVoorGebieden(doelIds, {
+                gebruikKaartSelectie: gevraagd.length === 0 || isGelijk,
+                gemeenteCode: data?.gemeenteCode || null,
+                bronTekst: gevraagd.length > 0 && !isGelijk
+                    ? 'Gebieden uit het assistent-antwoord (je kaartselectie blijft ongewijzigd).'
+                    : null,
+            });
         });
     } else {
         console.error('❌ EventBus not available for subscription');
