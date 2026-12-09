@@ -117,18 +117,19 @@ def test_577_ai_chips_rapport_context_en_top5(app_page):
             return opt ? opt.value : null;
         }"""
     )
-    if wijk_type_id:
-        open_paneel(page, "Kaartconfiguratie")
-        page.locator("#gebiedstype-select").select_option(value=wijk_type_id)
-        page.wait_for_function("(id) => window.state.currentGebiedstype === id", arg=wijk_type_id)
-        klik(page, toon_knop)
-        wacht_op_selectie(page, ka_ids)
-        assert page.evaluate("() => window.state.currentGebiedstype") == data["kaart_actie"]["gebiedstype_id"]
+    assert wijk_type_id, "Geen wijk-gebiedstype gevonden in #gebiedstype-select (verwacht CBS wijken uit V026)"
+    open_paneel(page, "Kaartconfiguratie")
+    page.locator("#gebiedstype-select").select_option(value=wijk_type_id)
+    page.wait_for_function("(id) => window.state.currentGebiedstype === id", arg=wijk_type_id)
+    klik(page, toon_knop)
+    wacht_op_selectie(page, ka_ids)
+    assert page.evaluate("() => window.state.currentGebiedstype") == data["kaart_actie"]["gebiedstype_id"]
 
     # 4. Klik op gevonden indicator in een chatantwoord blijft in de Assistent (B7)
     ind_item = bericht.locator(".chat-indicator-item").first
-    if ind_item.count() > 0:
-        klik(page, ind_item)
-        expect(page.locator("#dock-panel-chat")).to_be_visible()
+    expect(ind_item).to_be_visible()
+    klik(page, ind_item)
+    expect(page.locator("#dock-panel-chat")).to_be_visible()
+    expect(page.locator("#dock-panel-kompas")).to_be_hidden()
 
     assert page.console_fouten == [], "\n".join(page.console_fouten)
