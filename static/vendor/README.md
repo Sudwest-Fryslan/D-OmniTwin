@@ -29,6 +29,8 @@ zie `docs/9-beheer/thema-s.md`.
 
 Bronkaartbestanden (`*.map`) zijn niet meegenomen. Alleen de browser-devtools vragen erom; die geven dan een 404.
 
+**SBOM-reikwijdte:** de release-SBOM noemt per gevendorde bundel alleen het bovenste pakket uit de tabel hierboven; meegebundelde onderliggende pakketten (zoals `luma.gl` en `loaders.gl` in `deck.gl`) staan niet afzonderlijk in de SBOM.
+
 ## SRI en regeleinden
 
 De `<script>`- en `<link>`-tags in `templates/index.html` houden hun `integrity`-hash (sha384).
@@ -48,7 +50,7 @@ De hash vangt een per ongeluk gewijzigd of half bijgewerkt bestand.
    tar -xzf <bestand>.tgz            # pakt uit naar ./package/
    ```
 
-3. Maak een nieuwe map `<pakket>@<nieuwe-versie>/`, kopieer de bestanden uit de tabel en het licentiebestand, en verwijder de oude map.
+3. Maak een nieuwe map `<pakket>@<nieuwe-versie>/`, kopieer de bestanden uit de tabel en het licentiebestand, leg daarin een minimaal `package.json` met uitsluitend `name`, `version` en `license` vast (zonder `dependencies`/`devDependencies`, voor opname in de release-SBOM, #575), en verwijder de oude map.
 4. Bereken de nieuwe SRI-hash en zet die met het nieuwe pad in de template:
 
    ```bash
