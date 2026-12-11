@@ -57,6 +57,47 @@ flowchart LR
 
 Elke pijl is een afspraak tussen twee autonome partijen, niet een gedeelde database. DataFryslân is een knooppunt dat bemiddelt en een regionale catalogus biedt, geen verplichte tussenstap: twee gemeenten kunnen ook rechtstreeks een afspraak maken.
 
+### 2.1 Doorleveren: een instantie zit soms zelf tussen bron en afnemer
+
+Een instantie biedt niet alleen eigen data aan. Ze kan ook data van een ander verder geven: een regionale dataset die ze ontving en zelf weer aanbiedt, een cache via route 3, of een indicator die uit data van anderen is berekend. Dan zit de instantie tussen de bron en de volgende afnemer. Dat mag, maar het is niet de standaard, en het is een andere rol dan bronhouder.
+
+| Situatie | Voorbeeld | Rol van de instantie | Wat geldt |
+|---|---|---|---|
+| **Eigen data aanbieden** | monitordata van de eigen gemeente | bronhouder | eigen beleid; de instantie stelt de voorwaarden (ODRL) |
+| **Afgeleid dataproduct aanbieden** | een indicator of Z-score berekend uit CBS-data en eigen data | aanbieder van een eigen dataproduct | de voorwaarden van de gebruikte bronnen gelden door in het product; herkomst vastleggen (PROV) |
+| **Ongewijzigd doorleveren** | een dataset van gemeente A die gemeente B ontving en aan C geeft | tussenpersoon | alleen als de afspraak met de bron het toestaat; de bron blijft bronhouder en wordt genoemd als `dct:publisher`; de voorwaarden van de bron gaan mee |
+| **Vraag en aanbod van anderen bij elkaar brengen** | de regionale catalogus, bemiddeling, sjablonen voor afspraken | intermediair | de rol van DataFryslân in de mesh; hier kan de Data Governance Act van toepassing zijn (zie hieronder) |
+
+**Regels voor doorleveren** (voorstel, nog niet gebouwd)
+
+- **Doorleveren is een recht uit de afspraak, niet de standaard.** Staat het niet in de policy van de bron (in ODRL de actie `distribute`), dan mag het niet. Dit hoort bij stap 1 van de portabiliteitspoort (§ 4): wat mag mee.
+- **Liever verwijzen dan kopiëren.** De eigen catalogus kan het aanbod van een ander tonen met een verwijzing naar de bron. De afnemer sluit dan zelf een afspraak met de bronhouder. Dat past bij "bron blijft bron".
+- **De bron blijft zichtbaar.** Uitgever, herkomst en voorwaarden van de bron gaan mee met elke doorlevering, ook als de data via een cache komen.
+- **Persoonsgegevens vragen een eigen grondslag.** Wie doorlevert, verwerkt zelf en heeft dus zelf een grondslag en een afspraak nodig. De standaard blijft: niet.
+- **Intrekken werkt door.** Trekt de bron de toestemming in, dan stopt ook de doorlevering en vervalt de cache.
+
+**Wat de Data Governance Act zegt** (Verordening (EU) 2022/868, Nederlandse tekst)
+
+De verordening regelt *databemiddelingsdiensten*. Artikel 2, punt 11, omschrijft die als "een dienst die gericht is op het tot stand brengen van commerciële relaties met het oog op het delen van gegevens tussen een onbepaald aantal datasubjecten en gegevenshouders enerzijds en gegevensgebruikers anderzijds". Uitgesloten zijn onder meer:
+
+- onder a: "diensten die gegevens van gegevenshouders verkrijgen en de gegevens aggregeren, verrijken of transformeren met het oog op het toevoegen van substantiële waarde en het gebruik van de resulterende gegevens in licentie geven aan de gegevensgebruikers, zonder dat er een commerciële relatie tussen gegevenshouders en gegevensgebruikers tot stand wordt gebracht";
+- onder c: diensten "die worden gebruikt door meerdere rechtspersonen in een gesloten groep, met inbegrip van leveranciers- of klantenrelaties of contractueel vastgelegde samenwerkingsverbanden";
+- onder d: "gegevensdelingsdiensten die door openbare lichamen worden aangeboden en die er niet op gericht zijn commerciële relaties tot stand te brengen".
+
+Een *openbaar lichaam* is volgens artikel 2, punt 17: "de staats-, regionale en lokale overheidsinstanties en publiekrechtelijke instellingen of samenwerkingsverbanden bestaande uit één of meer van die overheidsinstanties of één of meer van die publiekrechtelijke instellingen".
+
+Wie wel een databemiddelingsdienst aanbiedt, meldt die aan en voldoet aan artikel 12. Twee voorwaarden zijn voor de mesh van belang:
+
+- artikel 12, onder a: de aanbieder "gebruikt de gegevens waarvoor hij databemiddelingsdiensten verleent niet voor andere doeleinden dan beschikbaarstelling aan gegevensgebruikers, en verleent databemiddelingsdiensten via een afzonderlijke rechtspersoon". De overwegingen noemen als andere diensten "opslag, analyse, artificiële intelligentie of andere op gegevens gebaseerde toepassingen" en zeggen daarover: "Dat zal ook een structurele scheiding vergen tussen de databemiddelingsdienst en alle andere verleende diensten, om belangenconflicten te voorkomen.";
+- artikel 12, onder e: de dienst mag wel aanvullende instrumenten omvatten "met het specifieke doel de gegevensuitwisseling te faciliteren, zoals tijdelijke opslag, curatie, conversie, anonimisering en pseudonimisering", alleen op uitdrukkelijk verzoek of met goedkeuring van de gegevenshouder.
+
+**Onze lezing** (geen juridisch advies)
+
+- **Een gemeente die doorlevert, is daarmee geen databemiddelingsdienst.** Een gemeente is een openbaar lichaam en is er niet op gericht commerciële relaties tot stand te brengen (uitsluiting d). Biedt ze een bewerkt product aan, dan valt dat onder uitsluiting a. Er is dus geen aanmeldplicht.
+- **De andere regels blijven gewoon gelden.** De voorwaarden van de bron, de AVG en, voor beschermde gegevens, hoofdstuk II van dezelfde verordening (hergebruik van gegevens van openbare lichamen).
+- **"Intermediair" in dit document is een rol, geen juridische kwalificatie.** We bedoelen ermee: bemiddelen, een catalogus bieden en afspraken standaardiseren. Of een organisatie daarmee een databemiddelingsdienst in de zin van de verordening aanbiedt, hangt af van de vragen uit artikel 2, punt 11 (commerciële relaties, onbepaald aantal partijen, openbaar lichaam of niet). Dat bepaalt die organisatie zelf, met de toezichthouder (in Nederland de ACM).
+- **Bemiddelen en hosten zijn gescheiden rollen.** Voor een aangemelde databemiddelingsdienst volgt dat uit artikel 12, onder a: hosting van een instantie is een "andere dienst" en hoort structureel gescheiden te zijn van de bemiddeling. Los van de verordening volgt het ook uit ADR 0007: wie een instantie voor een ander beheert, doet dat als verwerker van die ene organisatie.
+
 ## 3. Alles is data
 
 Alles wat een instantie inricht, is een bestand of record in een open formaat, met een identificatie (URI), een versie en een uitgever. Daarmee kan het mee naar een andere instantie, mits de [portabiliteitspoort](#4-de-portabiliteitspoort) het goedkeurt.
@@ -152,7 +193,7 @@ Vergelijken over gemeentegrenzen (Kompas, Z-scores) gaat via route 1 of 3: de re
 | **Common Ground, Digikoppeling** | gegevens bij de bron, API's, gescheiden lagen; standaard voor koppelvlakken tussen overheden | bron blijft bron; API's per doel (ADR 0005) |
 | **iSHARE** | trust framework: identificatie, authenticatie en autorisatie van organisaties (certificaten, delegatie) | optie voor organisatie-identiteit en delegatie, o.a. bij FRLDS |
 | **Federatief Datastelsel (FDS)** | landelijk stelsel om overheidsdata federatief te delen, met afspraken over catalogus, toegang en verantwoording | doel om op aan te sluiten; geen centrale opslag |
-| **Data Governance Act** | regels voor data-intermediairs (neutraal, gescheiden van eigen dataproducten, aangemeld) en hergebruik van beschermde overheidsdata | DataFryslân bemiddelt en biedt een catalogus; dat is een andere rol dan een gemeente-instantie hosten |
+| **Data Governance Act** | regels voor databemiddelingsdiensten (aanmelden, gegevens niet voor eigen doelen gebruiken, bemiddelen via een afzonderlijke rechtspersoon) en voor hergebruik van beschermde overheidsdata; gegevensdelingsdiensten van openbare lichamen zonder commercieel doel vallen erbuiten | "intermediair" is in de mesh een rol: bemiddelen en een catalogus bieden. Dat is een andere rol dan een instantie hosten, en iets anders dan doorleveren door een deelnemer; zie [§ 2.1](#21-doorleveren-een-instantie-zit-soms-zelf-tussen-bron-en-afnemer) |
 | **OIN, PKIoverheid, eHerkenning** | identificatie van overheidsorganisaties; certificaten voor machines; inlogmiddel voor medewerkers namens een organisatie | OIN in elk pakket en elke instantie; PKIoverheid voor FSC; eHerkenning of eigen IdP voor medewerkers |
 | **Identity brokering / OpenID Federation** | een IdP vertrouwt een andere IdP; in OpenID Federation via ondertekende verklaringen in een hiërarchie | medewerkers van B werken in A zonder account bij A |
 | **Configuratie als data** (GitOps, Kubernetes CRD's, Helm, OCI-artefacten) | gewenste toestand declaratief en versiebeheerd; uitbreiden met eigen resourcetypen; pakketten met afhankelijkheden; ondertekende artefacten in een registry | use cases zijn al declaratieve pakketten met versie en afhankelijkheden (#218); het pakketformaat kan een OCI-artefact worden, ondertekend met cosign |
