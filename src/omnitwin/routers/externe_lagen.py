@@ -27,10 +27,12 @@ import math
 import os
 import re
 import shutil
+import socket
+import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import httpx
@@ -42,7 +44,9 @@ from sqlalchemy.orm import Session
 
 from omnitwin import toegang
 from omnitwin.database import get_db
+from omnitwin.grenzen import beperk_feature_info
 from omnitwin.routers.auth import vereis_admin
+from omnitwin.services.logging_service import AppLogger
 
 logger = logging.getLogger(__name__)
 
@@ -82,11 +86,35 @@ WMS_LEGEND_TTL_SEC = 3600  # 1 uur
 
 _VALID_WMS_CRS = frozenset({"EPSG:3857", "EPSG:28992", "EPSG:4326", "CRS:84"})
 _VALID_WMS_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
-_WMS_FEATURE_INFO_MAX_BYTES = 1_048_576  # 1 MB limiet (#530)
+_WMS_GETMAP_MAX_BYTES = 10 * 1024 * 1024  # 10 MB limiet (#574)
+_WMS_LEGEND_MAX_BYTES = 1_048_576  # 1 MB limiet (#574)
+_WMS_FEATURE_INFO_MAX_BYTES = 1_048_576  # 1 MB limiet (#530, #574)
+_WFS_MAX_BYTES = 25 * 1024 * 1024  # 25 MB limiet (#574)
 _WMS_FEATURE_INFO_TIMEOUT_SEC = 15.0
+_TOEGESTANE_EXTERNE_POORTEN = frozenset({80, 443})
+_EXTERNE_HTTP_BRONNEN = frozenset({"WFS", "WMS", "GeoJSON"})
+_INTERNE_HOST_SUFFIXEN = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".svc")
+_REDIRECT_LOG_INTERVAL_SEC = 300.0
+_redirect_log_tijden: dict[tuple[str, int], float] = {}
+_redirect_log_slot = threading.Lock()
+_DNS_CACHE_TTL_SEC = 60.0  # Korte cache voor geverifieerde DNS-resolutie op kaarttegels (#574)
+_dns_cache: dict[tuple[str, int], tuple[float, tuple[str, ...]]] = {}
+_dns_cache_slot = threading.Lock()
 # Gelijk houden met filterFeatureEigenschappen in static/js/app.js (#564)
 _TECH_FEATURE_INFO_VELDEN = frozenset({"geom", "the_geom", "geometry", "bbox", "boundedby"})
 _INFO_BRONTYPES = frozenset({"WMS", "WFS", "lokaal"})
+_OGC_WFS_PARAMS = frozenset(
+    {
+        "service",
+        "version",
+        "request",
+        "typename",
+        "typenames",
+        "outputformat",
+        "srsname",
+        "bbox",
+    }
+)
 _OGC_WMS_PARAMS = frozenset(
     {
         "service",
@@ -184,6 +212,8 @@ class ExterneKaartlaagCreate(BaseModel):
     def normaliseer_info_actief(self):
         if self.bron_type not in _INFO_BRONTYPES:
             self.info_actief = False
+        if self.bron_type in _EXTERNE_HTTP_BRONNEN:
+            _controleer_externe_bron_url(self.url, resolve_dns=False)
         return self
 
     @field_validator("wms_stijl")
@@ -405,71 +435,247 @@ def _load_local_file(filename: str, layer_name: str = None) -> dict:
     # Andere fouten: centrale foutafhandeling (500 met correlatie-id, details in de log; #203)
 
 
-async def _fetch_wfs(row) -> dict:
-    """WFS request uitvoeren en GeoJSON ophalen + RD→WGS84 transformatie."""
-    params = {
-        "service": "WFS",
-        "version": row.versie or "2.0.0",
-        "request": "GetFeature",
-        "typeName": row.typename,
-        "outputFormat": "application/json",
-        "srsName": row.srsname or "EPSG:28992",
-    }
+def _uitpakken_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Pak een eventueel IPv4-mapped IPv6-adres uit voor uniforme IP-controle (#574)."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
 
-    # Filter toevoegen
-    if row.filter_type == "provincie":
-        bbox_str = PROVINCIE_BBOXEN.get(row.filter_waarde)
-        if bbox_str:
-            params["bbox"] = f"{bbox_str},{row.srsname or 'EPSG:28992'}"
-    elif row.filter_type == "bbox" and row.filter_waarde:
-        params["bbox"] = f"{row.filter_waarde},{row.srsname or 'EPSG:28992'}"
-    # 'alles' → geen bbox filter
+
+def _is_publiek_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Controleer dat een IP-adres echt publiek routeerbaar is (blokkeert privé, loopback, link-local, CGNAT, ...)."""
+    echt_ip = _uitpakken_ip(ip)
+    return bool(
+        echt_ip.is_global
+        and not (
+            echt_ip.is_loopback
+            or echt_ip.is_private
+            or echt_ip.is_link_local
+            or echt_ip.is_multicast
+            or echt_ip.is_reserved
+            or echt_ip.is_unspecified
+        )
+    )
+
+
+class _DnsResolutieFout(ValueError):
+    """DNS-resolutiefout voor een externe bron; leidt op proxyroutes tot 502 zonder hostnaam."""
+
+
+class _GevalideerdeExterneBron(NamedTuple):
+    verbind_url: str
+    basis_params: list[tuple[str, str]]
+    headers: dict[str, str]
+    extensions: dict[str, Any]
+
+
+def _resolve_externe_host(host: str, port: int, *, gebruik_cache: bool = True) -> tuple[str, ...]:
+    """Los en valideer een externe hostnaam naar publieke IP-adressen; fail-closed bij fouten (#574)."""
+    sleutel = (host, port)
+    if gebruik_cache:
+        nu = time.monotonic()
+        with _dns_cache_slot:
+            gecached = _dns_cache.get(sleutel)
+            if gecached is not None and (nu - gecached[0]) < _DNS_CACHE_TTL_SEC:
+                return gecached[1]
 
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.get(row.url, params=params)
-            resp.raise_for_status()
-            geojson = resp.json()
-    except httpx.TimeoutException:
-        raise HTTPException(504, f"Timeout bij ophalen van {row.naam} (>60s)")
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(502, f"WFS fout bij {row.naam}: HTTP {e.response.status_code}")
-    except Exception as e:
-        logger.error("WFS proxy fout voor laag %s: %s", row.naam, e)
-        raise HTTPException(502, f"Fout bij ophalen van {row.naam}")
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise _DnsResolutieFout(f"Hostnaam '{host}' van externe bron kan niet worden opgelost") from exc
 
-    # Transformeer naar WGS84 als srsname = EPSG:28992
-    if (row.srsname or "EPSG:28992") == "EPSG:28992":
-        geojson = await run_in_threadpool(_transform_rd_to_wgs84, geojson)  # CPU-werk buiten de event loop
+    opgeloste_ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    gezien: set[str] = set()
+    for info in infos:
+        if not info[4] or not info[4][0]:
+            continue
+        ip_str = info[4][0].split("%", 1)[0]
+        if ip_str in gezien:
+            continue
+        gezien.add(ip_str)
+        try:
+            opgelost_ip = ipaddress.ip_address(ip_str)
+        except ValueError as exc:
+            raise ValueError(f"Ongeldig IP-adres uit DNS-resolutie voor '{host}'") from exc
+        if not _is_publiek_ip(opgelost_ip):
+            raise ValueError(f"Hostnaam '{host}' verwijst naar een niet-openbaar IP-adres")
+        opgeloste_ips.append(_uitpakken_ip(opgelost_ip))
 
-    return geojson
+    if not opgeloste_ips:
+        raise _DnsResolutieFout(f"Hostnaam '{host}' van externe bron leverde geen IP-adres op")
+
+    # Preferentie voor IPv4 voorkomt verbindingsfouten op hosts zonder IPv6-egress, binnen één familie in DNS-volgorde
+    geordend = tuple(str(ip) for ip in sorted(opgeloste_ips, key=lambda a: a.version != 4))
+    if gebruik_cache:
+        nu = time.monotonic()
+        with _dns_cache_slot:
+            if len(_dns_cache) > 1000:
+                verlopen = [k for k, (t, _) in _dns_cache.items() if (nu - t) >= _DNS_CACHE_TTL_SEC]
+                for k in verlopen:
+                    _dns_cache.pop(k, None)
+            _dns_cache[sleutel] = (nu, geordend)
+    return geordend
 
 
-def _valideer_wms_bron_url(url: str) -> tuple[str, list[tuple[str, str]]]:
-    """Valideer de opgeslagen WMS-URL (SSRF-preventie) en strip eventuele conflicterende OGC-parameters."""
+def _ip_netloc(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, poort: int, standaard_poort: int) -> str:
+    ip_tekst = f"[{ip}]" if ip.version == 6 else str(ip)
+    return ip_tekst if poort == standaard_poort else f"{ip_tekst}:{poort}"
+
+
+def _controleer_externe_bron_url(
+    url: str,
+    *,
+    strip_ogc_params: frozenset[str] = frozenset(),
+    resolve_dns: bool = True,
+    gebruik_dns_cache: bool = True,
+) -> _GevalideerdeExterneBron:
+    """Valideer een externe HTTP(S)-bron op SSRF en pin DNS-verbinding op geverifieerd IP (#574)."""
     parts = urlsplit((url or "").strip())
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
-        raise HTTPException(400, "Ongeldige WMS-bron URL")
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("Ongeldige externe bron URL")
+
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Gebruikersnaam of wachtwoord in externe bron URL is niet toegestaan")
+
+    try:
+        poort = parts.port
+    except ValueError as exc:
+        raise ValueError("Ongeldige poort in externe bron URL") from exc
+
+    standaard_poort = 443 if scheme == "https" else 80
+    effectieve_poort = poort if poort is not None else standaard_poort
+    if effectieve_poort not in _TOEGESTANE_EXTERNE_POORTEN:
+        raise ValueError("Alleen standaard webpoorten (80/443) zijn toegestaan voor externe bronnen")
 
     host = parts.hostname.lower().rstrip(".")
-    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
-        raise HTTPException(400, "Interne WMS-host is niet toegestaan")
+    if not host or "%" in host or host == "localhost" or host.endswith(_INTERNE_HOST_SUFFIXEN):
+        raise ValueError("Interne externe bron-host is niet toegestaan")
 
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         ip = None
 
-    if ip is not None and (
-        ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified
-    ):
-        raise HTTPException(400, "Interne WMS-host is niet toegestaan")
+    headers: dict[str, str] = {}
+    extensions: dict[str, Any] = {}
+    verbind_netloc = parts.netloc
 
-    basis_url = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+    if ip is not None:
+        if not _is_publiek_ip(ip):
+            raise ValueError("Interne externe bron-host is niet toegestaan")
+        if resolve_dns:
+            verbind_netloc = _ip_netloc(_uitpakken_ip(ip), effectieve_poort, standaard_poort)
+    else:
+        if "." not in host:
+            raise ValueError("Interne hostnaam zonder domein is niet toegestaan")
+        try:
+            ascii_host = host.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise ValueError("Ongeldige externe bron URL") from exc
+        if resolve_dns:
+            gevalideerde_ips = _resolve_externe_host(ascii_host, effectieve_poort, gebruik_cache=gebruik_dns_cache)
+            doel_ip = ipaddress.ip_address(gevalideerde_ips[0])
+            verbind_netloc = _ip_netloc(doel_ip, effectieve_poort, standaard_poort)
+            host_header = ascii_host if effectieve_poort == standaard_poort else f"{ascii_host}:{effectieve_poort}"
+            headers = {"Host": host_header}
+            if scheme == "https":
+                extensions = {"sni_hostname": ascii_host}
+
+    verbind_url = urlunsplit((scheme, verbind_netloc, parts.path, "", ""))
     basis_params = [
-        (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in _OGC_WMS_PARAMS
+        (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in strip_ogc_params
     ]
-    return basis_url, basis_params
+    return _GevalideerdeExterneBron(
+        verbind_url=verbind_url,
+        basis_params=basis_params,
+        headers=headers,
+        extensions=extensions,
+    )
+
+
+def _valideer_externe_bron_url(
+    url: str,
+    *,
+    strip_ogc_params: frozenset[str] = frozenset(),
+    resolve_dns: bool = True,
+    gebruik_dns_cache: bool = True,
+    laag_id: int | None = None,
+    laag_naam: str | None = None,
+    operatie: str | None = None,
+) -> _GevalideerdeExterneBron:
+    """HTTP-wrapper rond _controleer_externe_bron_url; gooit 502 (DNS op proxy) of 400 (SSRF/validatie)."""
+    try:
+        return _controleer_externe_bron_url(
+            url,
+            strip_ogc_params=strip_ogc_params,
+            resolve_dns=resolve_dns,
+            gebruik_dns_cache=gebruik_dns_cache,
+        )
+    except _DnsResolutieFout as exc:
+        if laag_naam is not None and operatie is not None:
+            _log_geweigerde_bron_url(laag_id, laag_naam, operatie, url, str(exc))
+            raise HTTPException(502, f"Externe bron voor {laag_naam} is niet bereikbaar") from exc
+        raise HTTPException(400, str(exc)) from exc
+    except ValueError as exc:
+        if laag_naam is not None and operatie is not None:
+            _log_geweigerde_bron_url(laag_id, laag_naam, operatie, url, str(exc))
+        raise HTTPException(400, str(exc)) from exc
+
+
+async def _fetch_wfs(row) -> dict:
+    """WFS request uitvoeren zonder redirects, met SSRF/DNS-pinning en RD→WGS84 transformatie (#574)."""
+    bron = await run_in_threadpool(
+        lambda: _valideer_externe_bron_url(
+            row.url,
+            strip_ogc_params=_OGC_WFS_PARAMS,
+            resolve_dns=True,
+            laag_id=getattr(row, "id", None),
+            laag_naam=row.naam,
+            operatie="WFS",
+        )
+    )
+    wfs_params: list[tuple[str, str]] = [
+        ("service", "WFS"),
+        ("version", row.versie or "2.0.0"),
+        ("request", "GetFeature"),
+        ("typeName", row.typename),
+        ("outputFormat", "application/json"),
+        ("srsName", row.srsname or "EPSG:28992"),
+    ]
+
+    # Filter toevoegen
+    if row.filter_type == "provincie":
+        bbox_str = PROVINCIE_BBOXEN.get(row.filter_waarde)
+        if bbox_str:
+            wfs_params.append(("bbox", f"{bbox_str},{row.srsname or 'EPSG:28992'}"))
+    elif row.filter_type == "bbox" and row.filter_waarde:
+        wfs_params.append(("bbox", f"{row.filter_waarde},{row.srsname or 'EPSG:28992'}"))
+    # 'alles' → geen bbox filter
+
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+        _raw_ct, raw_bytes = await _lees_externe_respons(
+            client,
+            bron.verbind_url,
+            [*bron.basis_params, *wfs_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
+            laag_id=getattr(row, "id", None),
+            laag_naam=row.naam,
+            max_bytes=_WFS_MAX_BYTES,
+            operatie="WFS",
+        )
+
+    try:
+        geojson = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(502, f"Ongeldige GeoJSON van externe bron voor {row.naam}")
+
+    # Transformeer naar WGS84 als srsname = EPSG:28992
+    if (row.srsname or "EPSG:28992") == "EPSG:28992":
+        geojson = await run_in_threadpool(_transform_rd_to_wgs84, geojson)  # CPU-werk buiten de event loop
+
+    return geojson
 
 
 def _valideer_bbox(bbox: str | None) -> str:
@@ -603,34 +809,164 @@ def _filter_wms_eigenschappen(props: dict[str, Any] | None) -> list[dict[str, st
     return uit
 
 
-async def _lees_beperkte_wms_respons(
+def _opschonen_redirect_doel(location: str | None) -> str:
+    """Strip userinfo, queryparameters en fragment uit redirect-Location voor veilige logging (#574)."""
+    ruw = (location or "").strip()
+    if not ruw:
+        return "<onbekend>"
+    try:
+        parts = urlsplit(ruw)
+    except ValueError:
+        return "<ongeldige url>"
+
+    host_deel = ""
+    if parts.hostname:
+        host_deel = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        if parts.port is not None:
+            host_deel = f"{host_deel}:{parts.port}"
+
+    pad = parts.path or "/"
+    if parts.scheme and host_deel:
+        doel = f"{parts.scheme.lower()}://{host_deel}{pad}"
+    elif host_deel:
+        doel = f"//{host_deel}{pad}"
+    else:
+        doel = pad
+    return doel[:200]
+
+
+def _mag_laag_waarschuwing_loggen(soort: str, laag_id: int | None) -> bool:
+    """Bewaak logfrequentie per laag en meldingstype (max 1x per 300s) (#574)."""
+    nu = time.monotonic()
+    sleutel = (soort, laag_id if laag_id is not None else -1)
+    with _redirect_log_slot:
+        vorige = _redirect_log_tijden.get(sleutel)
+        if vorige is not None and (nu - vorige) < _REDIRECT_LOG_INTERVAL_SEC:
+            return False
+        if len(_redirect_log_tijden) > 1000:
+            verlopen = [k for k, t in _redirect_log_tijden.items() if (nu - t) >= _REDIRECT_LOG_INTERVAL_SEC]
+            for k in verlopen:
+                _redirect_log_tijden.pop(k, None)
+        _redirect_log_tijden[sleutel] = nu
+    return True
+
+
+def _log_geweigerde_bron_url(
+    laag_id: int | None,
+    laag_naam: str,
+    operatie: str,
+    url: str,
+    reden: str,
+) -> None:
+    """Log een geweigerde opgeslagen bron-URL eenmalig per interval naar AppLogger (KAART) (#574)."""
+    if not _mag_laag_waarschuwing_loggen("url", laag_id):
+        return
+    schone_url = _opschonen_redirect_doel(url)
+    AppLogger.warning(
+        f"Bron-URL geblokkeerd voor {operatie}-laag '{laag_naam}' (id={laag_id}, url='{schone_url}'): "
+        f"{reden}. Controleer de bron-URL van deze kaartlaag in het beheerpaneel.",
+        category="KAART",
+        extra={
+            "laag_id": laag_id,
+            "laag_naam": laag_naam,
+            "operatie": operatie,
+            "bron_url": schone_url,
+            "reden": reden,
+        },
+    )
+
+
+def _log_geweigerde_redirect(
+    laag_id: int | None,
+    laag_naam: str,
+    operatie: str,
+    status_code: int,
+    location: str | None,
+) -> None:
+    """Log een geblokkeerde 3xx-redirect eenmalig per interval naar AppLogger (KAART) (#574)."""
+    if not _mag_laag_waarschuwing_loggen("redirect", laag_id):
+        return
+
+    doel = _opschonen_redirect_doel(location)
+    AppLogger.warning(
+        f"Doorverwijzing (HTTP {status_code}) geblokkeerd voor {operatie}-laag '{laag_naam}' "
+        f"(id={laag_id}) richting '{doel}'. Controleer of de bron-URL in het beheerpaneel is gewijzigd.",
+        category="KAART",
+        extra={
+            "laag_id": laag_id,
+            "laag_naam": laag_naam,
+            "operatie": operatie,
+            "status_code": status_code,
+            "redirect_doel": doel,
+        },
+    )
+
+
+async def _lees_externe_respons(
     client: httpx.AsyncClient,
     url: str,
     params: list[tuple[str, str]],
+    *,
+    headers: dict[str, str] | None = None,
+    extensions: dict[str, Any] | None = None,
+    laag_id: int | None,
     laag_naam: str,
+    max_bytes: int,
+    operatie: str,
 ) -> tuple[str, bytes]:
-    """Voer WMS-request uit met limiet op responsgrootte (1 MB) en 15s timeout (#530)."""
+    """Voer streaming GET-request uit zonder redirects en met limiet op responsgrootte (#530, #574)."""
     try:
-        async with client.stream("GET", url, params=params) as resp:
+        async with client.stream(
+            "GET",
+            url,
+            params=params,
+            headers=headers or None,
+            extensions=extensions or None,
+        ) as resp:
+            if 300 <= resp.status_code < 400:
+                _log_geweigerde_redirect(
+                    laag_id,
+                    laag_naam,
+                    operatie,
+                    resp.status_code,
+                    resp.headers.get("location"),
+                )
+                raise HTTPException(
+                    502,
+                    f"Externe bron voor {laag_naam} stuurde een niet-toegestane doorverwijzing (HTTP {resp.status_code})",
+                )
             resp.raise_for_status()
+            content_len = resp.headers.get("content-length")
+            if content_len is not None:
+                try:
+                    if int(content_len) > max_bytes:
+                        raise HTTPException(
+                            502,
+                            f"Respons van externe bron voor {laag_naam} overschrijdt de maximale grootte",
+                        )
+                except ValueError:
+                    pass
             chunks = []
             totaal = 0
             async for chunk in resp.aiter_bytes():
                 totaal += len(chunk)
-                if totaal > _WMS_FEATURE_INFO_MAX_BYTES:
-                    raise HTTPException(502, f"WMS-respons voor {laag_naam} overschrijdt de maximale grootte")
+                if totaal > max_bytes:
+                    raise HTTPException(
+                        502,
+                        f"Respons van externe bron voor {laag_naam} overschrijdt de maximale grootte",
+                    )
                 chunks.append(chunk)
             raw_ct = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
             return raw_ct, b"".join(chunks)
     except HTTPException:
         raise
     except httpx.TimeoutException:
-        raise HTTPException(504, f"Timeout bij ophalen objectinformatie voor {laag_naam}")
+        raise HTTPException(504, f"Timeout bij ophalen van {laag_naam}")
     except httpx.HTTPStatusError as e:
-        raise HTTPException(502, f"WMS GetFeatureInfo fout bij {laag_naam}: HTTP {e.response.status_code}")
+        raise HTTPException(502, f"{operatie} fout bij {laag_naam}: HTTP {e.response.status_code}")
     except Exception as e:
-        logger.error("WMS GetFeatureInfo fout voor laag %s: %s", laag_naam, e)
-        raise HTTPException(502, f"Fout bij ophalen objectinformatie voor {laag_naam}")
+        logger.error("%s fout voor laag %s: %s", operatie, laag_naam, e)
+        raise HTTPException(502, f"Fout bij ophalen van {laag_naam}")
 
 
 # ============================================================================
@@ -792,7 +1128,16 @@ async def proxy_wms_laag(
     if req_op not in ("getmap", "getlegendgraphic"):
         raise HTTPException(400, "Alleen GetMap en GetLegendGraphic worden ondersteund")
 
-    basis_url, basis_params = _valideer_wms_bron_url(row.url)
+    bron = await run_in_threadpool(
+        lambda: _valideer_externe_bron_url(
+            row.url,
+            strip_ogc_params=_OGC_WMS_PARAMS,
+            resolve_dns=True,
+            laag_id=laag_id,
+            laag_naam=row.naam,
+            operatie="WMS",
+        )
+    )
     wms_params = _bouw_wms_params(row, req_op, bbox, width, height, crs)
 
     if req_op == "getlegendgraphic":
@@ -804,28 +1149,29 @@ async def proxy_wms_laag(
                 headers={"Cache-Control": "private, max-age=600"},
             )
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-            resp = await client.get(basis_url, params=[*basis_params, *wms_params])
-            resp.raise_for_status()
-    except httpx.TimeoutException:
-        raise HTTPException(504, f"Timeout bij ophalen van WMS-laag {row.naam}")
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(502, f"WMS fout bij {row.naam}: HTTP {e.response.status_code}")
-    except Exception as e:
-        logger.error("WMS proxy fout voor laag %s: %s", row.naam, e)
-        raise HTTPException(502, f"Fout bij ophalen van WMS-laag {row.naam}")
+    max_bytes = _WMS_LEGEND_MAX_BYTES if req_op == "getlegendgraphic" else _WMS_GETMAP_MAX_BYTES
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+        raw_ct, content = await _lees_externe_respons(
+            client,
+            bron.verbind_url,
+            [*bron.basis_params, *wms_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
+            laag_id=laag_id,
+            laag_naam=row.naam,
+            max_bytes=max_bytes,
+            operatie="WMS",
+        )
 
-    raw_ct = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
     if not any(raw_ct.startswith(t) for t in _VALID_WMS_IMAGE_TYPES):
         logger.warning("WMS %s gaf ongeldig content-type '%s' terug", row.naam, raw_ct)
         raise HTTPException(502, f"WMS-server gaf geen geldige afbeelding terug voor {row.naam}")
 
     if req_op == "getlegendgraphic":
-        _wms_legend_cache[laag_id] = (time.time(), raw_ct, resp.content)
+        _wms_legend_cache[laag_id] = (time.time(), raw_ct, content)
 
     return Response(
-        content=resp.content,
+        content=content,
         media_type=raw_ct,
         headers={"Cache-Control": "private, max-age=600"},
     )
@@ -841,6 +1187,7 @@ async def get_wms_feature_info(
     j: int = Query(50),
     crs: str = Query("EPSG:3857"),
     db: Session = Depends(get_db),
+    _limiet: None = Depends(beperk_feature_info),
 ):
     """Gecontroleerde WMS GetFeatureInfo-proxy: eerst JSON, fallback naar text/plain (#530)."""
     await run_in_threadpool(toegang.vereis_kaartlaag, db, laag_id)
@@ -873,11 +1220,30 @@ async def get_wms_feature_info(
     if crs_norm not in _VALID_WMS_CRS:
         raise HTTPException(400, f"Niet-ondersteund CRS '{crs}'")
 
-    basis_url, basis_params = _valideer_wms_bron_url(row.url)
+    bron = await run_in_threadpool(
+        lambda: _valideer_externe_bron_url(
+            row.url,
+            strip_ogc_params=_OGC_WMS_PARAMS,
+            resolve_dns=True,
+            laag_id=laag_id,
+            laag_naam=row.naam,
+            operatie="WMS GetFeatureInfo",
+        )
+    )
 
-    async with httpx.AsyncClient(timeout=_WMS_FEATURE_INFO_TIMEOUT_SEC, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=_WMS_FEATURE_INFO_TIMEOUT_SEC, follow_redirects=False) as client:
         json_params = _bouw_wms_feature_info_params(row, bbox_norm, width, height, i, j, crs_norm, "application/json")
-        raw_ct, raw_bytes = await _lees_beperkte_wms_respons(client, basis_url, [*basis_params, *json_params], row.naam)
+        raw_ct, raw_bytes = await _lees_externe_respons(
+            client,
+            bron.verbind_url,
+            [*bron.basis_params, *json_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
+            laag_id=laag_id,
+            laag_naam=row.naam,
+            max_bytes=_WMS_FEATURE_INFO_MAX_BYTES,
+            operatie="WMS GetFeatureInfo",
+        )
 
         if "json" in raw_ct:
             try:
@@ -907,8 +1273,16 @@ async def get_wms_feature_info(
 
         # Terugval op text/plain als de WMS-server geen geldige GeoJSON geeft
         text_params = _bouw_wms_feature_info_params(row, bbox_norm, width, height, i, j, crs_norm, "text/plain")
-        text_ct, text_bytes = await _lees_beperkte_wms_respons(
-            client, basis_url, [*basis_params, *text_params], row.naam
+        text_ct, text_bytes = await _lees_externe_respons(
+            client,
+            bron.verbind_url,
+            [*bron.basis_params, *text_params],
+            headers=bron.headers,
+            extensions=bron.extensions,
+            laag_id=laag_id,
+            laag_naam=row.naam,
+            max_bytes=_WMS_FEATURE_INFO_MAX_BYTES,
+            operatie="WMS GetFeatureInfo",
         )
 
     if "html" in text_ct:
@@ -1117,6 +1491,9 @@ def admin_create_laag(
     db: Session = Depends(get_db),
 ):
     """Nieuwe externe kaartlaag aanmaken."""
+    if data.bron_type in _EXTERNE_HTTP_BRONNEN:
+        _valideer_externe_bron_url(data.url, resolve_dns=True, gebruik_dns_cache=False)
+
     result = db.execute(
         text("""
         INSERT INTO externe_kaartlagen
@@ -1177,10 +1554,18 @@ def admin_update_laag(
     """Bestaande externe kaartlaag bijwerken."""
     # Verifieer dat laag bestaat
     existing = db.execute(
-        text("SELECT id, bron_type FROM externe_kaartlagen WHERE id = :id"), {"id": laag_id}
+        text("SELECT id, bron_type, url FROM externe_kaartlagen WHERE id = :id"), {"id": laag_id}
     ).fetchone()
     if not existing:
         raise HTTPException(404, f"Kaartlaag {laag_id} niet gevonden")
+
+    effectief_bron_type = data.bron_type or existing.bron_type
+    moet_url_valideren = effectief_bron_type in _EXTERNE_HTTP_BRONNEN and (
+        data.url is not None or data.bron_type is not None
+    )
+    if moet_url_valideren:
+        te_valideren_url = data.url if data.url is not None else (existing.url or "")
+        _valideer_externe_bron_url(te_valideren_url, resolve_dns=True, gebruik_dns_cache=False)
 
     # Dynamische update query opbouwen
     updates = ["updated_at = NOW()"]
@@ -1214,8 +1599,6 @@ def admin_update_laag(
             updates.append(f"{field_name} = :{field_name}")
             params[field_name] = value
 
-    bestaand_bron_type = getattr(existing, "bron_type", None) or (existing[1] if len(existing) > 1 else None)
-    effectief_bron_type = data.bron_type or bestaand_bron_type
     if effectief_bron_type and effectief_bron_type not in _INFO_BRONTYPES:
         if "info_actief" in params:
             params["info_actief"] = False

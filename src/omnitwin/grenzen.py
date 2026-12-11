@@ -199,3 +199,14 @@ def beperk_locatie(request: Request) -> None:
     wacht = _locatie_limiet.probeer(client_ip(request))
     if wacht:
         raise te_veel(wacht, f"Te veel zoekopdrachten. Probeer het over {wacht} seconden opnieuw.")
+
+
+# ── WMS GetFeatureInfo-proxy: GET /api/externe-lagen/{id}/feature-info (#574) ──
+_feature_info_limiet = Limiet(maximum=60, venster=60.0)
+
+
+def beperk_feature_info(request: Request) -> None:
+    """Dependency voor GET /api/externe-lagen/{id}/feature-info: max 60 verzoeken per minuut per IP."""
+    wacht = _feature_info_limiet.probeer(client_ip(request))
+    if wacht:
+        raise te_veel(wacht, f"Te veel opvragingen. Probeer het over {wacht} seconden opnieuw.")
