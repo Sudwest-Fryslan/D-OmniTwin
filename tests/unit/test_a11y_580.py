@@ -29,6 +29,7 @@ INDEX_HTML = ROOT / "templates" / "index.html"
 STYLES_CSS = ROOT / "static" / "css" / "styles.css"
 A11Y_JS = ROOT / "static" / "js" / "core" / "a11y.js"
 RONDLEIDING_JS = ROOT / "static" / "js" / "core" / "rondleiding.js"
+DRAGGABLE_JS = ROOT / "static" / "js" / "draggable-window.js"
 CHAT_JS = ROOT / "static" / "js" / "chat.js"
 APP_JS = ROOT / "static" / "js" / "app.js"
 
@@ -253,7 +254,7 @@ def test_580_node_rondleiding_focus_terugval_als_starttrigger_verborgen_is():
     console.log(JSON.stringify({{ naVerborgen, naZichtbaar }}));
     """
     proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    out = json.loads(proc.stdout)
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["naVerborgen"] == "right-tab-info"
     assert out["naZichtbaar"] == "info-tour-btn"
 
@@ -385,7 +386,7 @@ def test_580_node_chat_render_start_chips_behoudt_focus():
     console.log(JSON.stringify({{ focusedTypeVoor, naRenderIdOfType, isZelfdeNieuweKnop, naModalId }}));
     """
     proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    out = json.loads(proc.stdout)
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["isZelfdeNieuweKnop"] is True
     assert out["naRenderIdOfType"] == out["focusedTypeVoor"]
     assert out["naModalId"] == "modal-btn"
@@ -496,7 +497,146 @@ def test_580_node_wms_escape_laat_open_dialoog_voorgaan():
     console.log(JSON.stringify({{ naA11yModal, naNativeDialog, naZonderDialoog }}));
     """
     proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    out = json.loads(proc.stdout)
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["naA11yModal"] == {"modalGesloten": 1, "wmsGestopt": 0, "hasOpenDialog": False}
     assert out["naNativeDialog"] == {"wmsGestopt": 0}
     assert out["naZonderDialoog"] == {"wmsGestopt": 1, "actief": False}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js niet gevonden")
+def test_580_node_draggable_window_escape_zet_focus_terug_op_return_focus():
+    """Zwevend venster herstelt focus op meegegeven returnFocus (tabknop) en roept onClose aan bij Escape."""
+    a11y_js = A11Y_JS.read_text(encoding="utf-8")
+    draggable_js = DRAGGABLE_JS.read_text(encoding="utf-8")
+    app_js = APP_JS.read_text(encoding="utf-8")
+
+    # Controleer dat app.js returnFocus en onClose koppelt aan kompasWindow
+    assert "returnFocus: terugTab" in app_js
+    assert "new DraggableWindow('kompas-window'" in app_js
+    assert "onClose:" in app_js
+
+    script = f"""
+    const listenersMap = new Map();
+    const maakEl = (id, opts = {{}}) => {{
+        const el = {{
+            id,
+            style: {{ display: opts.display || '' }},
+            attrs: {{}},
+            classes: new Set(),
+            children: [],
+            parent: opts.parent || null,
+            inert: !!opts.inert,
+            classList: {{
+                add(c) {{ el.classes.add(c); }},
+                remove(c) {{ el.classes.delete(c); }},
+                toggle(c, force) {{
+                    if (force === undefined) {{
+                        if (el.classes.has(c)) el.classes.delete(c);
+                        else el.classes.add(c);
+                    }} else if (force) {{
+                        el.classes.add(c);
+                    }} else {{
+                        el.classes.delete(c);
+                    }}
+                }},
+                contains(c) {{ return el.classes.has(c); }},
+            }},
+            getBoundingClientRect() {{ return {{ left: 100, top: 100, width: 650, height: 800 }}; }},
+            setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+            hasAttribute(k) {{ return k in this.attrs; }},
+            querySelector(sel) {{ return this.children.find(c => c._match === sel) || null; }},
+            querySelectorAll() {{ return []; }},
+            contains(target) {{
+                if (!target) return false;
+                if (this === target) return true;
+                return this.children.some(c => c.contains(target));
+            }},
+            addEventListener(type, fn) {{
+                if (!listenersMap.has(this)) listenersMap.set(this, []);
+                listenersMap.get(this).push({{ type, fn }});
+            }},
+            removeEventListener(type, fn) {{
+                const arr = listenersMap.get(this) || [];
+                const idx = arr.findIndex(x => x.type === type && x.fn === fn);
+                if (idx >= 0) arr.splice(idx, 1);
+            }},
+            focus() {{
+                if (this.inert) return;
+                document.activeElement = this;
+            }},
+        }};
+        if (opts.match) el._match = opts.match;
+        if (opts.parent) opts.parent.children.push(el);
+        return el;
+    }};
+
+    const floatEl = maakEl('kompas-window', {{ display: 'none' }});
+    maakEl('float-header', {{ parent: floatEl, match: '.floating-window-header' }});
+    maakEl('float-content', {{ parent: floatEl, match: '.floating-window-content' }});
+    const dockDetachBtn = maakEl('dock-btn-detach', {{ inert: true }});
+    const kompasTab = maakEl('right-tab-kompas');
+
+    const storage = new Map();
+    const localStorage = {{
+        getItem: (k) => storage.get(k) ?? null,
+        setItem: (k, v) => storage.set(k, String(v)),
+    }};
+    const document = {{
+        body: maakEl('body'),
+        activeElement: null,
+        contains(el) {{ return !!(el && el !== this.body) || el === this.body; }},
+        getElementById(id) {{ return id === 'kompas-window' ? floatEl : null; }},
+        addEventListener() {{}},
+        removeEventListener() {{}},
+    }};
+    document.activeElement = dockDetachBtn;
+
+    const rafCallbacks = [];
+    const requestAnimationFrame = (cb) => {{ rafCallbacks.push(cb); }};
+    const setTimeout = () => 0;
+    const getComputedStyle = () => ({{ visibility: 'visible' }});
+    const window = {{
+        innerWidth: 1440,
+        innerHeight: 900,
+        matchMedia: () => ({{ matches: false }}),
+        dispatchEvent() {{}},
+    }};
+    const Event = function(name) {{ this.type = name; }};
+
+    {a11y_js}
+    window.A11y = window.A11y;
+    {draggable_js}
+
+    let onCloseAantal = 0;
+    const kw = new DraggableWindow('kompas-window', {{
+        onClose: () => {{ onCloseAantal += 1; }},
+    }});
+    kw.open({{ returnFocus: kompasTab }});
+    while (rafCallbacks.length) rafCallbacks.shift()();
+    const naOpenActive = document.activeElement.id;
+
+    // Simuleer Escape binnen het zwevende venster
+    const vensterListeners = (listenersMap.get(floatEl) || []).filter(x => x.type === 'keydown');
+    vensterListeners.forEach(x => x.fn({{
+        key: 'Escape',
+        defaultPrevented: false,
+        target: floatEl,
+        preventDefault() {{ this.defaultPrevented = true; }},
+        stopPropagation() {{}},
+    }}));
+
+    console.log(JSON.stringify({{
+        naOpenActive,
+        naEscapeActive: document.activeElement.id,
+        onCloseAantal,
+        isVisible: kw.isVisible,
+    }}));
+    """
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out == {
+        "naOpenActive": "kompas-window",
+        "naEscapeActive": "right-tab-kompas",
+        "onCloseAantal": 1,
+        "isVisible": False,
+    }

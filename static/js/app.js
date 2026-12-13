@@ -294,7 +294,14 @@ getFillColor: d => {
             initDeckGL();
             // Initialize Floating Windows FIRST
             if (window.DraggableWindow) {
-                state.kompasWindow = new DraggableWindow('kompas-window');
+                state.kompasWindow = new DraggableWindow('kompas-window', {
+                    onClose: () => {
+                        document.querySelectorAll('#right-tab-bar .tab-button').forEach(btn => {
+                            btn.classList.remove('active');
+                            btn.setAttribute('aria-expanded', 'false');
+                        });
+                    },
+                });
             } else {
                 console.error('❌ DraggableWindow class not found');
             }
@@ -4768,8 +4775,13 @@ function openRechterDock(tab = 'kompas', reloadData = true, manualOpen = false) 
     }
 
     if (isFloating) {
-        if (state.kompasWindow) state.kompasWindow.open();
-        else if (floatEl) floatEl.style.display = 'flex';
+        if (state.kompasWindow) {
+            const terugTab = document.querySelector(`#right-tab-bar .tab-button[data-panel="${tab}"]`)
+                || document.querySelector('#right-tab-bar .tab-button');
+            state.kompasWindow.open({ returnFocus: terugTab });
+        } else if (floatEl) {
+            floatEl.style.display = 'flex';
+        }
     } else if (dockEl) {
         dockEl.classList.remove('collapsed');
         dockEl.inert = false;
@@ -4907,8 +4919,14 @@ function setDockMode(mode) {
         }
         updateMapPadding(false);
 
-        if (state.kompasWindow) state.kompasWindow.open();
-        else if (floatEl) floatEl.style.display = 'flex';
+        if (state.kompasWindow) {
+            const actieveTab = state.activeRightTab || 'kompas';
+            const terugTab = document.querySelector(`#right-tab-bar .tab-button[data-panel="${actieveTab}"]`)
+                || document.querySelector('#right-tab-bar .tab-button');
+            state.kompasWindow.open({ returnFocus: terugTab });
+        } else if (floatEl) {
+            floatEl.style.display = 'flex';
+        }
 
         if (detachBtn) {
             detachBtn.title = 'Vastzetten in rechter dock';

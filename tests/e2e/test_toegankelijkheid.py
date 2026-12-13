@@ -82,7 +82,11 @@ def test_kompasvenster_escape_en_focus_terug(app_page):
 
     page.keyboard.press("Escape")
     expect(venster).to_be_hidden()
-    expect(knop).to_be_focused()
+    # #580: #dock-btn-detach zit in het gesloten (inert) rechter dock; focus en aria-expanded
+    # keren daarom terug naar de zichtbare tabknop in #right-tab-bar.
+    kompas_tab = page.locator('#right-tab-bar .tab-button[data-panel="kompas"]')
+    expect(kompas_tab).to_be_focused()
+    expect(kompas_tab).to_have_attribute("aria-expanded", "false")
 
 
 # ── prefers-reduced-motion ───────────────────────────────────────────────────
