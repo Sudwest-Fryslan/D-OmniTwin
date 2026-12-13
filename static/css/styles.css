@@ -736,7 +736,8 @@ textarea {
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15);
   transform: translateX(calc(-100% - 24px));
   opacity: 0;
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
+  visibility: hidden;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, visibility 0s linear 0.25s;
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -747,6 +748,8 @@ textarea {
 .panel-container.open {
   transform: translateX(0);
   opacity: 1;
+  visibility: visible;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, visibility 0s;
   pointer-events: auto;
 }
 
@@ -4930,13 +4933,16 @@ dialog#meld-dialoog::backdrop {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
+  visibility: visible;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, visibility 0s;
   box-shadow: -4px 0 24px rgba(0, 0, 0, 0.15);
 }
 
 .rechter-dock.collapsed {
   transform: translateX(calc(100% + 24px));
   opacity: 0;
+  visibility: hidden;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, visibility 0s linear 0.25s;
   pointer-events: none;
 }
 

@@ -530,6 +530,16 @@
         }
     }
 
+    function isFocusbaarZichtbaar(el) {
+        if (!el || el === document.body || !document.contains(el)) return false;
+        if (typeof el.closest === 'function' && el.closest('[hidden], [inert], .collapsed')) return false;
+        if (typeof getComputedStyle === 'function') {
+            const stijl = getComputedStyle(el);
+            if (stijl.display === 'none' || stijl.visibility === 'hidden') return false;
+        }
+        return true;
+    }
+
     function stopRondleiding() {
         if (!window.tourActief && (!overlayEl || overlayEl.style.display === 'none')) return;
 
@@ -566,8 +576,12 @@
             h.close();
         }
 
-        if (startTriggerEl && startTriggerEl !== document.body && document.contains(startTriggerEl) && typeof startTriggerEl.focus === 'function') {
-            startTriggerEl.focus();
+        // #580: val terug op zichtbare info-tabknop als startTriggerEl verborgen/inert is
+        const focusDoel = isFocusbaarZichtbaar(startTriggerEl)
+            ? startTriggerEl
+            : (document.querySelector('#right-tab-bar [data-panel="info"]') || document.querySelector('#right-tab-bar .tab-button'));
+        if (isFocusbaarZichtbaar(focusDoel) && typeof focusDoel.focus === 'function') {
+            focusDoel.focus();
         }
         startTriggerEl = null;
     }

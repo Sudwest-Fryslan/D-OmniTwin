@@ -146,5 +146,9 @@
         return handle;
     }
 
-    window.A11y = { prefersReducedMotion, motionDuration, cameraTransition, openDialog, focusables };
+    function hasOpenDialog() {
+        return stack.length > 0;
+    }
+
+    window.A11y = { prefersReducedMotion, motionDuration, cameraTransition, openDialog, focusables, hasOpenDialog };
 })();

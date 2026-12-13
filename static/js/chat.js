@@ -933,17 +933,47 @@ class ChatPanel {
 
     _renderStartChips(ctx) {
         if (!this.startChipsEl) return;
+
+        // #580: bewaar identiteit als een dynamische startchip nu focus heeft vóór her-opbouw
+        const dynChips = [...this.startChipsEl.querySelectorAll('[data-dynamic-chip="true"]')];
+        const actiefEl = document.activeElement;
+        const focusChip = actiefEl && this.startChipsEl.contains(actiefEl)
+            ? actiefEl.closest?.('[data-dynamic-chip="true"]')
+            : null;
+        const focusInfo = focusChip ? {
+            type: focusChip.dataset.type || '',
+            uuid: focusChip.dataset.uuid || '',
+            tekst: (focusChip.textContent || '').trim(),
+            index: dynChips.indexOf(focusChip),
+        } : null;
+
         // Verwijder alleen dynamische chips; behoud #chat-start-tour-btn en zijn click-listener (#442)
-        this.startChipsEl.querySelectorAll('[data-dynamic-chip="true"]').forEach(el => el.remove());
+        dynChips.forEach(el => el.remove());
 
         const tourBtn = this.startChipsEl.querySelector('#chat-start-tour-btn');
         const chips = bouwStartSuggestieChips(ctx);
+        const nieuw = [];
         for (const chip of chips) {
             const btn = this._maakChipKnop(chip, { dynamicStart: true, markeerActief: false });
             if (tourBtn) {
                 this.startChipsEl.insertBefore(btn, tourBtn);
             } else {
                 this.startChipsEl.appendChild(btn);
+            }
+            nieuw.push(btn);
+        }
+
+        if (focusInfo && (!document.activeElement || document.activeElement === document.body || !document.contains(document.activeElement))) {
+            const match = nieuw.find(b =>
+                (b.dataset.type || '') === focusInfo.type
+                && (b.dataset.uuid || '') === focusInfo.uuid
+                && (b.textContent || '').trim() === focusInfo.tekst
+            ) || nieuw.find(b => (b.dataset.type || '') === focusInfo.type)
+              || (nieuw.length > 0 ? nieuw[Math.min(Math.max(focusInfo.index, 0), nieuw.length - 1)] : null)
+              || tourBtn
+              || (this.inputEl && !this.inputEl.disabled && !this.inputEl.closest('[hidden], [inert], .collapsed') ? this.inputEl : null);
+            if (match && typeof match.focus === 'function') {
+                match.focus();
             }
         }
     }
