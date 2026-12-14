@@ -90,11 +90,11 @@
       "prioriteit": "Must",
       "bron": "repo: usecases/swf-kompasprofiel/data/kompasprofiel_volledig_kompas.json (uit de lokale database)",
       "verwacht": {
-        "regels": 247,
-        "unieke_indicatoren": 241,
+        "regels": 251,
+        "unieke_indicatoren": 245,
         "kwadranten": 4,
         "themas": 12,
-        "onderdelen": 33
+        "onderdelen": 34
       }
     }
   ],
@@ -135,8 +135,8 @@
       "type": "aantal",
       "dataset": "swf-kompas-volledig",
       "resource": "kompasprofiel",
-      "gelijk": 247,
-      "omschrijving": "247 plekken (241 unieke indicatoren) in het Volledig Kompas uit de lokale database"
+      "gelijk": 251,
+      "omschrijving": "251 plekken (245 unieke indicatoren) in het Volledig Kompas uit de lokale database (incl. #608)"
     },
     {
       "type": "bewerking",

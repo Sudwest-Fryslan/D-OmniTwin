@@ -7,8 +7,8 @@
   "bestanden": {
    "kompasprofiel_volledig_kompas.json": {
     "profiel": "Volledig Kompas",
-    "indicatoren": 247,
-    "unieke_indicatoren": 241
+    "indicatoren": 251,
+    "unieke_indicatoren": 245
    }
   },
   "lege_profielen": [
@@ -21,6 +21,6 @@
   }
  },
  "bestanden": {
-  "kompasprofiel_volledig_kompas.json": "2f34fb07cc2f5b8d09a52d024f205392722bbfba4f9d9fac5ada8a74532bb2d2"
+  "kompasprofiel_volledig_kompas.json": "92aeea32a27295ac8135f86faeacc6b2c77862ad047edd5614975628866844d8"
  }
 }
