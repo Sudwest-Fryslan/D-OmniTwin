@@ -103,7 +103,7 @@ npm run lint     # ESLint
 ### API-specificaties
 Elke API heeft een eigen spec in `docs/api/<naam>/openapi.yaml` (OAS 3.0.3), de bron voor de implementatie (ADR 0005, `docs/2-architectuur/api-landschap.md`). Een wijziging aan een API begint met de spec. Lint met de Logius-ruleset (NL GOV API Design Rules 2.1, `docs/api/.spectral.yaml`); 0 errors vereist, bewuste waarschuwingen staan in de README van de API. Draait ook in de CI (job "API Design Rules (Spectral)", `--fail-severity=error`) en lokaal bij elke wijziging.
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/w" -w /w stoplight/spectral:6 lint -r docs/api/.spectral.yaml docs/api/laden/openapi.yaml
+MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/w" -w /w stoplight/spectral:6.17.1 lint -r docs/api/.spectral.yaml docs/api/laden/openapi.yaml
 # zonder Docker: npx -y @stoplight/spectral-cli@6 lint -r docs/api/.spectral.yaml docs/api/laden/openapi.yaml
 npx -y @redocly/cli@1 lint --extends minimal docs/api/laden/openapi.yaml   # OpenAPI-validatie, ook voorbeelden tegen schema's
 ```
