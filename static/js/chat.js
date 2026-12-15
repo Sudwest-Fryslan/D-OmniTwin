@@ -936,6 +936,14 @@ class ChatPanel {
 
         // #580: bewaar identiteit als een dynamische startchip nu focus heeft vóór her-opbouw
         const dynChips = [...this.startChipsEl.querySelectorAll('[data-dynamic-chip="true"]')];
+
+        // #580: niet herbouwen als de chiplijst gelijk is; anders verdwijnt de knop met focus
+        // en leest een schermlezer hem bij elk event opnieuw voor
+        const chips = bouwStartSuggestieChips(ctx);
+        const sleutel = JSON.stringify(chips);
+        if (sleutel === this._startChipsSleutel && dynChips.length === chips.length) return;
+        this._startChipsSleutel = sleutel;
+
         const actiefEl = document.activeElement;
         const focusChip = actiefEl && this.startChipsEl.contains(actiefEl)
             ? actiefEl.closest?.('[data-dynamic-chip="true"]')
@@ -951,7 +959,6 @@ class ChatPanel {
         dynChips.forEach(el => el.remove());
 
         const tourBtn = this.startChipsEl.querySelector('#chat-start-tour-btn');
-        const chips = bouwStartSuggestieChips(ctx);
         const nieuw = [];
         for (const chip of chips) {
             const btn = this._maakChipKnop(chip, { dynamicStart: true, markeerActief: false });

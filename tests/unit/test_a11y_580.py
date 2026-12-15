@@ -8,7 +8,7 @@ Controleert zonder browser (HTML/CSS-structuur én runtime-gedrag via Node.js):
 5. WMS-inspectiebalk: live-regio (role="status", aria-live="polite") zit uitsluitend op #wms-inspectie-tekst zonder knoppen.
 6. Vervolgchips (#577 B8): geactiveerde chips blijven toetsenbord- en muisconsistent herklikbaar.
 7. Focusvolgorde rechts: #right-tab-bar staat in templates/index.html vóór #rechter-dock.
-8. WMS capture-Escape: A11y.hasOpenDialog() / dialog[open] gaan vóór stopWmsInspectie bij Escape.
+8. WMS capture-Escape: A11y.hasOpenModalDialog() / dialog[open] gaan vóór stopWmsInspectie bij Escape.
 """
 
 from __future__ import annotations
@@ -93,6 +93,15 @@ def _extract_js_function(source: str, name: str) -> str:
     return source[start:pos]
 
 
+def _node(script: str) -> dict:
+    """Draai een JS-snippet via stdin en lees de laatste JSON-regel.
+
+    Via stdin in plaats van `node -e`: geen limiet op de lengte van de opdrachtregel, en met UTF-8 ook op Windows.
+    """
+    proc = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", check=True)
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
 def test_580_tabpanel_namen_docks_inert_volgorde_en_live_regios():
     """Punten 2b, 3, 4a, 5 en 7 in templates/index.html en static/css/styles.css."""
     parser, _ = _parse_index()
@@ -158,7 +167,13 @@ def test_580_app_js_dock_inert_en_focusherstel():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js niet gevonden")
 def test_580_node_rondleiding_focus_terugval_als_starttrigger_verborgen_is():
-    """Punt 1: stopRondleiding valt terug op zichtbare [data-panel='info'] als #info-tour-btn verborgen/inert is."""
+    """Punt 1: stopRondleiding valt terug op zichtbare [data-panel='info'] als #info-tour-btn verborgen/inert is.
+
+    De nagebouwde DOM volgt de browser: getComputedStyle geeft de eigen display van het element (niet die
+    van een voorouder), getClientRects is leeg als een voorouder display: none of hidden heeft, en focus()
+    werkt niet op een niet-gerenderd of inert element. Scenario C (gesloten zwevend venster) faalt daardoor
+    op een controle die alleen naar de eigen stijl kijkt (review #607).
+    """
     rondleiding_js = RONDLEIDING_JS.read_text(encoding="utf-8")
     is_zichtbaar_fn = _extract_js_function(rondleiding_js, "isFocusbaarZichtbaar")
     stop_fn = _extract_js_function(rondleiding_js, "stopRondleiding")
@@ -174,8 +189,16 @@ def test_580_node_rondleiding_focus_terugval_als_starttrigger_verborgen_is():
             inert: !!opts.inert,
             classList: new Set(opts.classes || []),
             parent: opts.parent || null,
+            style: {{ display: opts.display || '' }},
+            getClientRects() {{
+                for (let cur = this; cur; cur = cur.parent) {{
+                    if (cur.hidden || cur.style.display === 'none') return [];
+                }}
+                return [{{ width: 10, height: 10 }}];
+            }},
             focus() {{
-                if (this.closest('[hidden], [inert], .collapsed')) return;
+                if (this.closest('[inert]') || this.getClientRects().length === 0) return;
+                if (getComputedStyle(this).visibility === 'hidden') return;
                 document.activeElement = this;
                 this.focused = true;
             }},
@@ -215,8 +238,9 @@ def test_580_node_rondleiding_focus_terugval_als_starttrigger_verborgen_is():
     }};
     document.activeElement = document.body;
 
+    // Zoals de browser: display is de eigen waarde van het element, visibility erft over
     const getComputedStyle = (el) => ({{
-        display: el.closest('[hidden]') ? 'none' : 'block',
+        display: el.style.display || 'block',
         visibility: el.closest('.collapsed') ? 'hidden' : 'visible',
     }});
 
@@ -251,17 +275,29 @@ def test_580_node_rondleiding_focus_terugval_als_starttrigger_verborgen_is():
     stopRondleiding();
     const naZichtbaar = document.activeElement.id;
 
-    console.log(JSON.stringify({{ naVerborgen, naZichtbaar }}));
+    // Scenario C: zwevende modus, venster dicht (display: none op de voorouder), Info actieve tab
+    const kompasWindow = maakEl('kompas-window', {{ display: 'none' }});
+    const zwevendInfo = maakEl('dock-panel-info-zwevend', {{ parent: kompasWindow }});
+    const zwevendTourBtn = maakEl('info-tour-btn-zwevend', {{ parent: zwevendInfo }});
+    window.tourActief = true;
+    overlayEl.style.display = 'block';
+    dialogHandle = {{ close() {{ document.activeElement = document.body; }} }};
+    startTriggerEl = zwevendTourBtn;
+    stopRondleiding();
+    const naZwevendDicht = document.activeElement.id;
+
+    console.log(JSON.stringify({{ naVerborgen, naZichtbaar, naZwevendDicht }}));
     """
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    out = _node(script)
     assert out["naVerborgen"] == "right-tab-info"
     assert out["naZichtbaar"] == "info-tour-btn"
+    assert out["naZwevendDicht"] == "right-tab-info"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js niet gevonden")
 def test_580_node_chat_render_start_chips_behoudt_focus():
-    """Punt 2a: _renderStartChips herstelt focus als een dynamische startchip focus had."""
+    """Punt 2: _renderStartChips bouwt niet opnieuw op bij een gelijke chiplijst, wel bij een andere selectie,
+    en herstelt dan de focus zonder die uit een modal te stelen (review #607)."""
     chat_js = CHAT_JS.read_text(encoding="utf-8")
     # Haal alles vóór `document.addEventListener('DOMContentLoaded'` op zodat modulehelpers + ChatPanel geladen zijn
     deel = chat_js.split("document.addEventListener('DOMContentLoaded'")[0]
@@ -373,28 +409,47 @@ def test_580_node_chat_render_start_chips_behoudt_focus():
     eersteVoor.focus();
     const focusedTypeVoor = eersteVoor.dataset.type;
 
-    // 2. Her-render tijdens focus op die dynamische chip (zoals EventBus sync na klik)
+    // 2. Drie events met dezelfde context: geen heropbouw, dezelfde knop houdt de focus
     panel._renderStartChips(ctx);
-    const naRenderIdOfType = document.activeElement.dataset?.type || document.activeElement.id;
-    const isZelfdeNieuweKnop = document.activeElement !== eersteVoor && startChipsEl.contains(document.activeElement);
+    panel._renderStartChips(ctx);
+    panel._renderStartChips(ctx);
+    const zelfdeKnopNaGelijk = document.activeElement === eersteVoor
+        && startChipsEl.querySelectorAll('[data-dynamic-chip="true"]')[0] === eersteVoor;
 
-    // 3. Als focus buiten startChipsEl (bv. in modal) ligt, mag _renderStartChips focus niet stelen
+    // 3. Andere selectie: wel heropbouw, focus gaat naar de nieuwe knop van hetzelfde type
+    const ctx2 = {{ ...ctx, gebiedIds: ['BU0001', 'BU0002'], gebiedNamen: ['Centrum', 'Noord'] }};
+    panel._renderStartChips(ctx2);
+    const nieuweKnopNaWissel = document.activeElement !== eersteVoor && startChipsEl.contains(document.activeElement);
+    const naRenderIdOfType = document.activeElement.dataset?.type || document.activeElement.id;
+
+    // 4. Zelfde aantal gebieden, ander gebied: chips krijgen de nieuwe gebieden mee (geen verouderde dataset)
+    const ctx3 = {{ ...ctx, gebiedIds: ['BU0001', 'BU0003'], gebiedNamen: ['Centrum', 'Zuid'] }};
+    panel._renderStartChips(ctx3);
+    const kompasChip = startChipsEl.querySelectorAll('[data-dynamic-chip="true"]')
+        .find(b => b.dataset.type === 'OPEN_KOMPAS');
+    const gebiedenNaWissel = kompasChip ? kompasChip.dataset.gebiedIds : null;
+
+    // 5. Als focus buiten startChipsEl (bv. in modal) ligt, mag _renderStartChips focus niet stelen
     modalBtn.focus();
     panel._renderStartChips(ctx);
     const naModalId = document.activeElement.id;
 
-    console.log(JSON.stringify({{ focusedTypeVoor, naRenderIdOfType, isZelfdeNieuweKnop, naModalId }}));
+    console.log(JSON.stringify({{
+        focusedTypeVoor, zelfdeKnopNaGelijk, nieuweKnopNaWissel, naRenderIdOfType, gebiedenNaWissel, naModalId,
+    }}));
     """
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    out = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert out["isZelfdeNieuweKnop"] is True
+    out = _node(script)
+    assert out["zelfdeKnopNaGelijk"] is True
+    assert out["nieuweKnopNaWissel"] is True
     assert out["naRenderIdOfType"] == out["focusedTypeVoor"]
+    assert out["gebiedenNaWissel"] == "BU0001,BU0003"
     assert out["naModalId"] == "modal-btn"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js niet gevonden")
 def test_580_node_wms_escape_laat_open_dialoog_voorgaan():
-    """Punt 8: open dialoog (A11y.openDialog of <dialog open>) gaat vóór WMS-inspectie bij Escape."""
+    """Punt 8: een modale dialoog (A11y.openDialog of <dialog open>) gaat vóór WMS-inspectie bij Escape; een niet-modaal
+    venster (zwevend Kompas, rondleiding) niet, anders wist de gewone Escape-handler de indicator (review #607)."""
     a11y_js = A11Y_JS.read_text(encoding="utf-8")
     app_js = APP_JS.read_text(encoding="utf-8")
     init_wms_fn = _extract_js_function(app_js, "initWmsInspectieUi")
@@ -482,7 +537,7 @@ def test_580_node_wms_escape_laat_open_dialoog_voorgaan():
         onEscape: () => {{ modalGesloten += 1; handle.close(); }},
     }});
     vuurEscapeAf();
-    const naA11yModal = {{ modalGesloten, wmsGestopt, hasOpenDialog: window.A11y.hasOpenDialog() }};
+    const naA11yModal = {{ modalGesloten, wmsGestopt, modaalOpen: window.A11y.hasOpenModalDialog() }};
 
     // Scenario B: native <dialog open> is actief -> WMS-inspectie wordt NIET gestopt
     nativeDialogOpen = true;
@@ -494,13 +549,25 @@ def test_580_node_wms_escape_laat_open_dialoog_voorgaan():
     vuurEscapeAf();
     const naZonderDialoog = {{ wmsGestopt, actief: isWmsInspectieActief() }};
 
-    console.log(JSON.stringify({{ naA11yModal, naNativeDialog, naZonderDialoog }}));
+    // Scenario D: zwevend Kompasvenster (niet-modaal) open, focus op de kaart, inspectie actief
+    // -> Escape stopt de inspectie en markeert het event, zodat de gewone handler de indicator laat staan
+    state.wmsInspectieLaagId = '13';
+    window.A11y.openDialog(maakEl('kompas-window'), {{ modal: false }});
+    const evZwevend = vuurEscapeAf();
+    const naZwevendVenster = {{
+        wmsGestopt,
+        actief: isWmsInspectieActief(),
+        indicatorBlijft: evZwevend.defaultPrevented,
+        modaalOpen: window.A11y.hasOpenModalDialog(),
+    }};
+
+    console.log(JSON.stringify({{ naA11yModal, naNativeDialog, naZonderDialoog, naZwevendVenster }}));
     """
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    out = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert out["naA11yModal"] == {"modalGesloten": 1, "wmsGestopt": 0, "hasOpenDialog": False}
+    out = _node(script)
+    assert out["naA11yModal"] == {"modalGesloten": 1, "wmsGestopt": 0, "modaalOpen": False}
     assert out["naNativeDialog"] == {"wmsGestopt": 0}
     assert out["naZonderDialoog"] == {"wmsGestopt": 1, "actief": False}
+    assert out["naZwevendVenster"] == {"wmsGestopt": 2, "actief": False, "indicatorBlijft": True, "modaalOpen": False}
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js niet gevonden")
@@ -632,8 +699,7 @@ def test_580_node_draggable_window_escape_zet_focus_terug_op_return_focus():
         isVisible: kw.isVisible,
     }}));
     """
-    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    out = _node(script)
     assert out == {
         "naOpenActive": "kompas-window",
         "naEscapeActive": "right-tab-kompas",

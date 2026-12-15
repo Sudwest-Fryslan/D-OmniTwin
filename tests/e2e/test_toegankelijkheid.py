@@ -162,3 +162,47 @@ def test_reduced_motion_camera_springt_en_kompas_zonder_transitie(app_page_reduc
     assert status, "geen zichtbare bogen met een doelstand na de klik"
     afwijkend = [s for s in status if not s["klaar"] and (not s["duren"] or any(d > 0 for d in s["duren"]))]
     assert not afwijkend, f"zonnediagram animeert ondanks reduced motion (thema {thema!r}): {afwijkend[:3]}"
+
+
+# ── #580: zwevend Kompasvenster, laag-inspectie en rondleiding ───────────────
+
+
+def _maak_zwevend(page):
+    open_paneel(page, "D-Omni Kompas")
+    page.locator("#dock-btn-detach").click()
+    expect(page.locator("#kompas-window")).to_be_visible()
+
+
+def test_escape_stopt_inspectie_bij_open_zwevend_venster_en_laat_indicator_staan(app_page):
+    """#580: het niet-modale zwevende venster mag Escape bij laag-inspectie niet blokkeren; de indicator blijft."""
+    page = app_page
+    laad_buurtenkaart(page)
+    indicator = page.evaluate("() => window.state.currentIndicator")
+    assert indicator, "voorwaarde: er is een actieve indicator op de kaart"
+
+    _maak_zwevend(page)
+    # Inspectie aan zonder externe WMS-bron (alleen de toestand telt voor de Escape-afhandeling)
+    page.evaluate("() => { window.state.wmsInspectieLaagId = 999999; }")
+    # Focus op de kaart, niet in het venster
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    page.keyboard.press("Escape")
+
+    assert page.evaluate("() => window.isWmsInspectieActief()") is False
+    assert page.evaluate("() => window.state.currentIndicator") == indicator
+    expect(page.locator("#kompas-window")).to_be_visible()
+
+
+def test_rondleiding_focus_terug_als_tourknop_in_gesloten_zwevend_venster_zit(app_page):
+    """#580: #info-tour-btn in een gesloten zwevend venster is niet focusbaar; focus gaat naar de Info-tabknop."""
+    page = app_page
+    _maak_zwevend(page)
+    page.evaluate("() => window.openRechterDock('info', false, false)")
+    page.locator("#kompas-window").focus()
+    page.keyboard.press("Escape")
+    expect(page.locator("#kompas-window")).to_be_hidden()
+
+    page.evaluate("() => window.startRondleiding(document.getElementById('info-tour-btn'))")
+    page.wait_for_function("() => window.tourActief === true")
+    page.evaluate("() => window.stopRondleiding()")
+
+    expect(page.locator('#right-tab-bar .tab-button[data-panel="info"]')).to_be_focused()

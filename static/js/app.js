@@ -2424,8 +2424,8 @@ function initWmsInspectieUi() {
     // Capture-fase: voorkom dat de bestaande Escape-handler (r. 326) de actieve indicator wist (#530)
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
-        // #580: laat een geopende (modale) dialoog altijd voorgaan op Escape
-        if (window.A11y?.hasOpenDialog?.() || document.querySelector('dialog[open]')) return;
+        // #580: laat een geopende modale dialoog voorgaan; het zwevende Kompasvenster en de rondleiding niet
+        if (window.A11y?.hasOpenModalDialog?.() || document.querySelector('dialog[open]')) return;
         const paneel = document.getElementById('wms-feature-info-paneel');
         if (paneel && !paneel.hidden) {
             e.preventDefault();

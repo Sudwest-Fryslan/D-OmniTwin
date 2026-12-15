@@ -533,10 +533,9 @@
     function isFocusbaarZichtbaar(el) {
         if (!el || el === document.body || !document.contains(el)) return false;
         if (typeof el.closest === 'function' && el.closest('[hidden], [inert], .collapsed')) return false;
-        if (typeof getComputedStyle === 'function') {
-            const stijl = getComputedStyle(el);
-            if (stijl.display === 'none' || stijl.visibility === 'hidden') return false;
-        }
+        // Geen rechthoeken = niet gerenderd, ook als een voorouder display: none heeft (#580)
+        if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0) return false;
+        if (typeof getComputedStyle === 'function' && getComputedStyle(el).visibility === 'hidden') return false;
         return true;
     }
 
