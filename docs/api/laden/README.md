@@ -155,7 +155,7 @@ Een nieuwe levering beslist alleen de sleutels opnieuw die ze raakt. Bij het bij
 
 ```bash
 # Logius-ruleset (NL GOV API Design Rules 2.1); 0 errors vereist
-MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/w" -w /w stoplight/spectral:6 lint -r docs/api/.spectral.yaml docs/api/laden/openapi.yaml
+MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/w" -w /w stoplight/spectral:6.17.1 lint -r docs/api/.spectral.yaml docs/api/laden/openapi.yaml
 # of zonder Docker
 npx -y @stoplight/spectral-cli@6 lint -r docs/api/.spectral.yaml docs/api/laden/openapi.yaml
 # OpenAPI-validatie, inclusief voorbeelden tegen de schema's
