@@ -618,7 +618,7 @@ def test_feature_info_ssrf_dns_redirect_en_rate_limit(monkeypatch):
         "toegang": "openbaar",
     }
 
-    # 1. DNS-resolutie naar metadata / IPv4-mapped loopback -> 400 zonder netwerkverkeer
+    # 1. DNS-resolutie naar metadata / IPv4-mapped loopback -> 502 zonder netwerkverkeer en zonder hostnaam
     for slecht_ip in ("169.254.169.254", "::ffff:127.0.0.1"):
         monkeypatch.setattr(
             el_router.socket,
@@ -626,7 +626,9 @@ def test_feature_info_ssrf_dns_redirect_en_rate_limit(monkeypatch):
             lambda _h, port, *a, _ip=slecht_ip, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (_ip, port or 443))],
         )
         res_ssrf = _maak_client(_NepWmsDb(laag)).get("/api/externe-lagen/14/feature-info?bbox=0,0,100,100")
-        assert res_ssrf.status_code == 400
+        assert res_ssrf.status_code == 502
+        assert "geo.example.org" not in res_ssrf.text
+        assert "niet-openbaar" not in res_ssrf.text
 
     # Herstel publiek IP voor vervolgchecks
     monkeypatch.setattr(

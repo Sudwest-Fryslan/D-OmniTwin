@@ -20,6 +20,7 @@ Endpoints (admin):
 - POST   /api/admin/externe-lagen/upload       → Bestand uploaden naar data-upload/
 """
 
+import asyncio
 import ipaddress
 import json
 import logging
@@ -454,6 +455,8 @@ def _is_publiek_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
             or echt_ip.is_multicast
             or echt_ip.is_reserved
             or echt_ip.is_unspecified
+            # fec0::/10 (verouderd site-local) telt in ipaddress als is_global
+            or (isinstance(echt_ip, ipaddress.IPv6Address) and echt_ip.is_site_local)
         )
     )
 
@@ -604,7 +607,7 @@ def _valideer_externe_bron_url(
     laag_naam: str | None = None,
     operatie: str | None = None,
 ) -> _GevalideerdeExterneBron:
-    """HTTP-wrapper rond _controleer_externe_bron_url; gooit 502 (DNS op proxy) of 400 (SSRF/validatie)."""
+    """HTTP-wrapper rond _controleer_externe_bron_url; 502 zonder details op proxyroutes, 400 met uitleg in beheer."""
     try:
         return _controleer_externe_bron_url(
             url,
@@ -612,14 +615,11 @@ def _valideer_externe_bron_url(
             resolve_dns=resolve_dns,
             gebruik_dns_cache=gebruik_dns_cache,
         )
-    except _DnsResolutieFout as exc:
+    except ValueError as exc:
+        # Proxyroute: geen fout van de bezoeker en geen hostnaam naar buiten; details staan in de KAART-log
         if laag_naam is not None and operatie is not None:
             _log_geweigerde_bron_url(laag_id, laag_naam, operatie, url, str(exc))
             raise HTTPException(502, f"Externe bron voor {laag_naam} is niet bereikbaar") from exc
-        raise HTTPException(400, str(exc)) from exc
-    except ValueError as exc:
-        if laag_naam is not None and operatie is not None:
-            _log_geweigerde_bron_url(laag_id, laag_naam, operatie, url, str(exc))
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -663,6 +663,7 @@ async def _fetch_wfs(row) -> dict:
             laag_id=getattr(row, "id", None),
             laag_naam=row.naam,
             max_bytes=_WFS_MAX_BYTES,
+            totale_timeout_sec=60.0,
             operatie="WFS",
         )
 
@@ -912,17 +913,23 @@ async def _lees_externe_respons(
     laag_id: int | None,
     laag_naam: str,
     max_bytes: int,
+    totale_timeout_sec: float,
     operatie: str,
 ) -> tuple[str, bytes]:
-    """Voer streaming GET-request uit zonder redirects en met limiet op responsgrootte (#530, #574)."""
+    """Voer streaming GET-request uit zonder redirects, zonder compressie, met limiet op grootte en totale duur (#530, #574)."""
     try:
-        async with client.stream(
-            "GET",
-            url,
-            params=params,
-            headers=headers or None,
-            extensions=extensions or None,
-        ) as resp:
+        # Totale tijdslimiet: de httpx-timeout geldt per lees- of verbindstap, niet voor het hele antwoord
+        async with (
+            asyncio.timeout(totale_timeout_sec),
+            client.stream(
+                "GET",
+                url,
+                params=params,
+                # Geen compressie: de groottelimiet telt dan de bytes op de draad (geen gzip-bom)
+                headers={**(headers or {}), "Accept-Encoding": "identity"},
+                extensions=extensions or None,
+            ) as resp,
+        ):
             if 300 <= resp.status_code < 400:
                 _log_geweigerde_redirect(
                     laag_id,
@@ -936,6 +943,11 @@ async def _lees_externe_respons(
                     f"Externe bron voor {laag_naam} stuurde een niet-toegestane doorverwijzing (HTTP {resp.status_code})",
                 )
             resp.raise_for_status()
+            if (resp.headers.get("content-encoding") or "identity").strip().lower() != "identity":
+                raise HTTPException(
+                    502,
+                    f"Externe bron voor {laag_naam} stuurde een gecomprimeerd antwoord, dat wordt niet ondersteund",
+                )
             content_len = resp.headers.get("content-length")
             if content_len is not None:
                 try:
@@ -960,7 +972,7 @@ async def _lees_externe_respons(
             return raw_ct, b"".join(chunks)
     except HTTPException:
         raise
-    except httpx.TimeoutException:
+    except (httpx.TimeoutException, TimeoutError):
         raise HTTPException(504, f"Timeout bij ophalen van {laag_naam}")
     except httpx.HTTPStatusError as e:
         raise HTTPException(502, f"{operatie} fout bij {laag_naam}: HTTP {e.response.status_code}")
@@ -1051,7 +1063,7 @@ async def get_laag_features(laag_id: int, db: Session = Depends(get_db)):
             "metadata": {
                 "laag_id": laag_id,
                 "laag_naam": row.naam,
-                "bron": row.url,
+                "bron": _opschonen_redirect_doel(row.url),  # zonder querystring of inloggegevens
                 "bron_type": row.bron_type,
                 "typename": row.typename,
                 "wms_url": f"/api/externe-lagen/{laag_id}/wms",
@@ -1079,7 +1091,7 @@ async def get_laag_features(laag_id: int, db: Session = Depends(get_db)):
     geojson["metadata"] = {
         "laag_id": laag_id,
         "laag_naam": row.naam,
-        "bron": row.url,
+        "bron": _opschonen_redirect_doel(row.url),  # zonder querystring of inloggegevens
         "bron_type": row.bron_type,
         "typename": row.typename,
         "filter": f"{row.filter_type}={row.filter_waarde}" if row.filter_type else None,
@@ -1160,6 +1172,7 @@ async def proxy_wms_laag(
             laag_id=laag_id,
             laag_naam=row.naam,
             max_bytes=max_bytes,
+            totale_timeout_sec=30.0,
             operatie="WMS",
         )
 
@@ -1242,6 +1255,7 @@ async def get_wms_feature_info(
             laag_id=laag_id,
             laag_naam=row.naam,
             max_bytes=_WMS_FEATURE_INFO_MAX_BYTES,
+            totale_timeout_sec=_WMS_FEATURE_INFO_TIMEOUT_SEC,
             operatie="WMS GetFeatureInfo",
         )
 
@@ -1282,6 +1296,7 @@ async def get_wms_feature_info(
             laag_id=laag_id,
             laag_naam=row.naam,
             max_bytes=_WMS_FEATURE_INFO_MAX_BYTES,
+            totale_timeout_sec=_WMS_FEATURE_INFO_TIMEOUT_SEC,
             operatie="WMS GetFeatureInfo",
         )
 
