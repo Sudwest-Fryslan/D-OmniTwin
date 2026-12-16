@@ -8,6 +8,8 @@ Toegankelijkheid (WCAG 2.1, #67): focusbeheer in dialogen en "minder beweging".
 - prefers-reduced-motion: reduce → de deck.gl-camera springt zonder overgang en
   het zonnediagram zoomt zonder D3-transitie. Een controletest zonder die
   instelling laat zien dat de overgang er normaal wel is.
+- #580: focusvolgorde, gesloten docks, startchips, Escape bij laag-inspectie
+  (zwevend venster en modale dialoog) en focus na de rondleiding.
 """
 
 from e2e_helpers import (
@@ -164,7 +166,12 @@ def test_reduced_motion_camera_springt_en_kompas_zonder_transitie(app_page_reduc
     assert not afwijkend, f"zonnediagram animeert ondanks reduced motion (thema {thema!r}): {afwijkend[:3]}"
 
 
-# ── #580: zwevend Kompasvenster, laag-inspectie en rondleiding ───────────────
+# ── #580: focusbeheer, toetsenbord en Escape (aanvulling op de NVDA-controle) ──
+#
+# Wat een schermlezer voorleest, hangt af van waar de focus staat. Deze tests leggen
+# het focus- en Escape-gedrag vast; de aankondigingen zelf zijn met NVDA nagelopen.
+# Laag-inspectie zetten we aan via de state (zonder externe WMS-bron): voor de
+# Escape-afhandeling telt alleen die toestand.
 
 
 def _maak_zwevend(page):
@@ -173,36 +180,147 @@ def _maak_zwevend(page):
     expect(page.locator("#kompas-window")).to_be_visible()
 
 
-def test_escape_stopt_inspectie_bij_open_zwevend_venster_en_laat_indicator_staan(app_page):
-    """#580: het niet-modale zwevende venster mag Escape bij laag-inspectie niet blokkeren; de indicator blijft."""
+def _inspectie_aan(page):
+    page.evaluate("() => { window.state.wmsInspectieLaagId = 999999; }")
+
+
+def test_580_tab_na_rechter_tabbalk_gaat_het_dock_in(app_page):
+    """Focusvolgorde rechts: na de laatste tabknop gaat Tab het geopende dock in."""
+    page = app_page
+    open_paneel(page, "D-Omni Kompas")
+    page.locator("#right-tab-bar .tab-button").last.focus()
+    page.keyboard.press("Tab")
+    assert page.evaluate(FOCUS_IN, "#rechter-dock")
+
+
+def test_580_gesloten_docks_niet_bereikbaar_en_focus_terug_op_tabknop(app_page):
+    page = app_page
+    open_paneel(page, "D-Omni Kompas")
+    page.locator("#rechter-dock button:visible").first.focus()
+    page.evaluate("() => window.closeRechterDock()")
+    expect(page.locator('#right-tab-bar .tab-button[data-panel="kompas"]')).to_be_focused()
+
+    open_paneel(page, "Legenda & Kaartlagen")
+    page.locator(".panel-container button:visible").first.focus()
+    page.evaluate("() => window.closeLinkerDock()")
+    expect(page.locator('#left-tab-bar .tab-button[data-panel="legenda"]')).to_be_focused()
+
+    page.locator("body").focus()
+    for _ in range(60):
+        page.keyboard.press("Tab")
+        assert not page.evaluate(FOCUS_IN, "#rechter-dock"), "focus in gesloten rechter dock"
+        assert not page.evaluate(FOCUS_IN, ".panel-container"), "focus in gesloten linker dock"
+
+
+def test_580_tabpaneel_assistent_heeft_naam(app_page):
+    page = app_page
+    open_paneel(page, "D-Omni Assistent")
+    paneel = page.locator("#dock-panel-chat")
+    expect(paneel).to_have_attribute("role", "tabpanel")
+    expect(paneel).to_have_accessible_name("D-Omni Assistent")
+
+
+def test_580_startchips_niet_herbouwd_bij_gelijke_context(app_page):
+    """Gelijke context: dezelfde knop houdt de focus. Andere selectie: focus blijft in de chiplijst."""
+    page = app_page
+    laad_buurtenkaart(page)
+    open_paneel(page, "D-Omni Assistent")
+    chip = page.locator('#chat-start-chips [data-dynamic-chip="true"]').first
+    expect(chip).to_be_visible()
+    chip.focus()
+    page.evaluate("() => { window.__chip = document.activeElement; }")
+
+    page.evaluate("() => { for (let i = 0; i < 3; i++) window.chatPanel.refreshContext(); }")
+    assert page.evaluate("() => document.activeElement === window.__chip && window.__chip.isConnected")
+
+    page.evaluate(
+        """(id) => { window.state.selectedGebiedIds = new Set([id]); window.state.selectedGebiedId = id;
+                     window.chatPanel.refreshContext(); }""",
+        WORKUM,
+    )
+    assert page.evaluate(FOCUS_IN, "#chat-start-chips")
+
+
+def test_580_geactiveerde_chip_blijft_bedienbaar(app_page):
+    page = app_page
+    staat = page.evaluate(
+        """() => {
+            const knop = window.chatPanel._maakChipKnop({ type: 'OPEN_KOMPAS', label: 'Test' }, {});
+            knop.classList.add('actie-activated');
+            document.getElementById('chat-start-chips').appendChild(knop);
+            const uit = { disabled: knop.disabled, pointerEvents: getComputedStyle(knop).pointerEvents };
+            knop.remove();
+            return uit;
+        }"""
+    )
+    assert staat == {"disabled": False, "pointerEvents": "auto"}
+
+
+def test_580_escape_bij_inspectie_en_zwevend_venster(app_page):
+    """Niet-modaal venster blokkeert Escape niet; de indicator blijft staan (review #607, punt 1)."""
     page = app_page
     laad_buurtenkaart(page)
     indicator = page.evaluate("() => window.state.currentIndicator")
-    assert indicator, "voorwaarde: er is een actieve indicator op de kaart"
-
+    assert indicator, "voorwaarde: actieve indicator"
     _maak_zwevend(page)
-    # Inspectie aan zonder externe WMS-bron (alleen de toestand telt voor de Escape-afhandeling)
-    page.evaluate("() => { window.state.wmsInspectieLaagId = 999999; }")
-    # Focus op de kaart, niet in het venster
-    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    venster = page.locator("#kompas-window")
+
+    # Focus op de kaart: Escape stopt de inspectie, venster blijft open
+    _inspectie_aan(page)
+    page.locator("#map").click(position={"x": 400, "y": 400})
     page.keyboard.press("Escape")
-
     assert page.evaluate("() => window.isWmsInspectieActief()") is False
+    expect(venster).to_be_visible()
+
+    # Focus in het venster: 1e Escape stopt de inspectie, 2e sluit het venster
+    _inspectie_aan(page)
+    page.locator("#kompas-window .btn-close").focus()
+    page.keyboard.press("Escape")
+    assert page.evaluate("() => window.isWmsInspectieActief()") is False
+    expect(venster).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(venster).to_be_hidden()
+
     assert page.evaluate("() => window.state.currentIndicator") == indicator
-    expect(page.locator("#kompas-window")).to_be_visible()
 
 
-def test_rondleiding_focus_terug_als_tourknop_in_gesloten_zwevend_venster_zit(app_page):
-    """#580: #info-tour-btn in een gesloten zwevend venster is niet focusbaar; focus gaat naar de Info-tabknop."""
+def test_580_escape_bij_modale_dialoog_tijdens_inspectie(app_page):
+    page = app_page
+    laad_buurtenkaart(page)
+    selecteer_buurt_via_app(page, WORKUM)
+    wacht_op_selectie(page, [WORKUM])
+    _inspectie_aan(page)
+    open_paneel(page, "Rapport & Export")
+    knop = page.locator("#open-rapport-btn")
+    knop.focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("#rapport-type-modal [role='dialog']")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#rapport-type-modal")).to_have_count(0)
+    assert page.evaluate("() => window.isWmsInspectieActief()") is True
+    expect(knop).to_be_focused()
+
+
+def test_580_rondleiding_vanuit_welkomstscherm_focus_op_info_tab(app_page_fresh):
+    page = app_page_fresh
+    page.locator("#welcome-btn-tour").click()
+    page.wait_for_function("() => window.tourActief === true")
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => window.tourActief === false")
+    expect(page.locator('#right-tab-bar .tab-button[data-panel="info"]')).to_be_focused()
+
+
+def test_580_rondleiding_bij_gesloten_zwevend_venster_focus_op_info_tab(app_page):
+    """Tourknop in een gesloten zwevend venster is niet focusbaar (review #607, punt 3)."""
     page = app_page
     _maak_zwevend(page)
     page.evaluate("() => window.openRechterDock('info', false, false)")
-    page.locator("#kompas-window").focus()
+    page.locator("#kompas-window .btn-close").focus()
     page.keyboard.press("Escape")
     expect(page.locator("#kompas-window")).to_be_hidden()
-
-    page.evaluate("() => window.startRondleiding(document.getElementById('info-tour-btn'))")
+    # Zelfde codepad als 'Start rondleiding' in het welkomstscherm
+    page.evaluate("() => document.getElementById('welcome-btn-tour').click()")
     page.wait_for_function("() => window.tourActief === true")
-    page.evaluate("() => window.stopRondleiding()")
-
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => window.tourActief === false")
     expect(page.locator('#right-tab-bar .tab-button[data-panel="info"]')).to_be_focused()
