@@ -6,6 +6,7 @@ met dezelfde regel (omnitwin.polariteit.uit_oud). Voorheen las de kaart '-/+' al
 "hoger is beter" en de rapporten als "lager is beter".
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ V048 = Path(__file__).resolve().parents[2] / "db" / "migraties" / "V048__polarit
 V049 = Path(__file__).resolve().parents[2] / "db" / "migraties" / "V049__polariteit_angst_depressie.sql"
 V050 = Path(__file__).resolve().parents[2] / "db" / "migraties" / "V050__groep2_kompas_en_ao.sql"
 V051 = Path(__file__).resolve().parents[2] / "db" / "migraties" / "V051__cbs_armoede_2024.sql"
+V058 = Path(__file__).resolve().parents[2] / "db" / "migraties" / "V058__kompas_inwoners_en_geslacht.sql"
 
 # (score_type, interpretatie_logica) -> polariteit
 GEVALLEN = [
@@ -166,3 +168,52 @@ def test_migratie_v051_cbs_armoede_2024():
     syn_json = (root / "db/stuurdata/synoniemen.json").read_text(encoding="utf-8")
     assert "Personen in armoede" in syn_json
     assert "Personen tot 25% boven armoedegrens" in syn_json
+
+
+def test_migratie_v058_kompas_inwoners_en_geslacht():
+    """V058 (#608): verplaatst Inwoners & Bevolkingsdichtheid naar Samenstelling > Bevolking > Inwoners en voegt Mannen/Vrouwen (aantal en %) neutraal toe."""
+    sql = V058.read_text(encoding="utf-8")
+    assert "polariteit = 'neutraal'" in sql and "'neutraal'" in sql
+    assert "public." not in sql  # schema volgt search_path (#137)
+    verwachte_uuids = {
+        "31f70dff-c116-4267-bef0-d15b0ff4c020",  # Inwoners
+        "f18b2c78-871b-48a7-b08f-fa743e589db8",  # Bevolkingsdichtheid
+        "9c0a59ba-a18f-538b-9be2-09fdbfc7cfd3",  # Mannen
+        "5a45c6d8-e7b6-5e2d-b2f7-c4aeae99c76a",  # Vrouwen
+        "13e5abb9-d62d-505b-9336-baa133d6cffd",  # Mannen (%)
+        "634673a2-4d34-5dbd-bc68-f28832228c0c",  # Vrouwen (%)
+    }
+    for u in verwachte_uuids:
+        assert u in sql, u
+
+    root = V058.resolve().parents[2]
+    kompas_csv = (root / "db/stuurdata/kompas_hierarchie.csv").read_text(encoding="utf-8")
+    assert "Kwaliteit van leven,Meedoen,Netwerk,Inwoners" not in kompas_csv
+    for naam in ("Inwoners", "Bevolkingsdichtheid", "Mannen", "Vrouwen", "Mannen (%)", "Vrouwen (%)"):
+        assert f"Samenstelling,Bevolking,Inwoners,{naam},J," in kompas_csv
+
+    seed = json.loads((root / "db/stuurdata/indicatoren_seed.json").read_text(encoding="utf-8"))
+    by_name = {item["naam"]: item for item in seed}
+    for naam in ("Inwoners", "Bevolkingsdichtheid", "Mannen", "Vrouwen", "Mannen (%)", "Vrouwen (%)"):
+        assert by_name[naam]["titel"] == "Samenstelling"
+        assert by_name[naam]["thema"] == "Bevolking"
+        assert by_name[naam]["onderdeel"] == "Inwoners"
+        assert by_name[naam]["heeft_data"] is True
+
+    syn_json = (root / "db/stuurdata/synoniemen.json").read_text(encoding="utf-8")
+    assert '"Mannen (%)"' in syn_json and '"Vrouwen (%)"' in syn_json
+
+    pkg = json.loads((root / "init_data/cbs/datapackage.json").read_text(encoding="utf-8"))
+    for naam in ("Inwoners", "Mannen", "Vrouwen", "Mannen (%)", "Vrouwen (%)"):
+        assert naam in pkg["indicatoren"]
+
+    kompas_profiel = json.loads(
+        (root / "usecases/swf-kompasprofiel/data/kompasprofiel_volledig_kompas.json").read_text(encoding="utf-8")
+    )["indicatoren"]
+    plekken = {r["indicator_uuid"]: r for r in kompas_profiel if r["indicator_uuid"] in verwachte_uuids}
+    assert set(plekken) == verwachte_uuids
+    for regel in plekken.values():
+        assert regel["kwadrant"] == "Samenstelling"
+        assert regel["thema"] == "Bevolking"
+        assert regel["onderdeel"] == "Inwoners"
+        assert regel["is_actueel"] is True

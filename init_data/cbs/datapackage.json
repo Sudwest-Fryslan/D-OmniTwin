@@ -45,7 +45,7 @@
   ],
   "bronvermelding": "Centraal Bureau voor de Statistiek (CBS), Kerncijfers wijken en buurten 2019-2026. CC BY 4.0.",
   "geometrie_jaar": 2024,
-  "gecontroleerd": "2026-11-11",
+  "gecontroleerd": "2026-12-15",
   "tabellen": {
     "2019": {
       "tabel": "84583NED",
@@ -110,6 +110,54 @@
         "2024": "AantalInwoners_5",
         "2025": "AantalInwoners_5",
         "2026": "AantalInwoners_5"
+      },
+      "afgeleid": null
+    },
+    "Mannen": {
+      "uuid": "9c0a59ba-a18f-538b-9be2-09fdbfc7cfd3",
+      "jaren": [
+        2019,
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "kolommen": {
+        "2019": "Mannen_6",
+        "2020": "Mannen_6",
+        "2021": "Mannen_6",
+        "2022": "Mannen_6",
+        "2023": "Mannen_6",
+        "2024": "Mannen_6",
+        "2025": "Mannen_6",
+        "2026": "Mannen_6"
+      },
+      "afgeleid": null
+    },
+    "Vrouwen": {
+      "uuid": "5a45c6d8-e7b6-5e2d-b2f7-c4aeae99c76a",
+      "jaren": [
+        2019,
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "kolommen": {
+        "2019": "Vrouwen_7",
+        "2020": "Vrouwen_7",
+        "2021": "Vrouwen_7",
+        "2022": "Vrouwen_7",
+        "2023": "Vrouwen_7",
+        "2024": "Vrouwen_7",
+        "2025": "Vrouwen_7",
+        "2026": "Vrouwen_7"
       },
       "afgeleid": null
     },
@@ -863,6 +911,48 @@
       },
       "afgeleid": null
     },
+    "Mannen (%)": {
+      "uuid": "13e5abb9-d62d-505b-9336-baa133d6cffd",
+      "jaren": [
+        2019,
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "kolommen": null,
+      "afgeleid": {
+        "teller": "Mannen",
+        "noemer": "Inwoners",
+        "factor": 100,
+        "eenheid": "%",
+        "logica": "neutraal"
+      }
+    },
+    "Vrouwen (%)": {
+      "uuid": "634673a2-4d34-5dbd-bc68-f28832228c0c",
+      "jaren": [
+        2019,
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "kolommen": null,
+      "afgeleid": {
+        "teller": "Vrouwen",
+        "noemer": "Inwoners",
+        "factor": 100,
+        "eenheid": "%",
+        "logica": "neutraal"
+      }
+    },
     "65+ jaar (%)": {
       "uuid": "4a221658-f750-50b9-90eb-6d50154c52db",
       "jaren": [
@@ -921,16 +1011,16 @@
   },
   "controle": {
     "toelichting": "Omvang van een volledige download (heel Fryslân), om een nieuwe download mee te vergelijken.",
-    "rijen_totaal": 197051,
+    "rijen_totaal": 225421,
     "rijen_per_jaar": {
-      "2019": 26335,
-      "2020": 26365,
-      "2021": 26388,
-      "2022": 26413,
-      "2023": 25566,
-      "2024": 27657,
-      "2025": 23051,
-      "2026": 15276
+      "2019": 29781,
+      "2020": 29823,
+      "2021": 29844,
+      "2022": 29867,
+      "2023": 29022,
+      "2024": 31355,
+      "2025": 26753,
+      "2026": 18976
     }
   },
   "codecontrole": {
@@ -962,14 +1052,14 @@
       }
     },
     "weggevallen_waarden": {
-      "2019": 938,
-      "2020": 938,
-      "2021": 939,
-      "2022": 972,
-      "2023": 954,
+      "2019": 1000,
+      "2020": 1000,
+      "2021": 1001,
+      "2022": 1040,
+      "2023": 1022,
       "2024": 0,
-      "2025": 70,
-      "2026": 61
+      "2025": 80,
+      "2026": 71
     },
     "weggevallen_codes": {
       "2019": {

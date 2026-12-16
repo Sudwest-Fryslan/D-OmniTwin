@@ -4,7 +4,7 @@
     "@context": "https://data.overheid.nl/dcat-ap-nl/context.jsonld",
     "@type": "dcat:Dataset",
     "dct:title": "Kompasprofiel Volledig Kompas (SWF)",
-    "dct:description": "De plek van de indicatoren in het Volledig Kompas (kwadrant › thema › onderdeel, met weging en actueel) zoals de projectleider het in de lokale D-OmniTwin-database heeft ingericht: 247 plekken, 241 indicatoren. Vult het profiel aan: wat er al is, blijft staan.",
+    "dct:description": "De plek van de indicatoren in het Volledig Kompas (kwadrant › thema › onderdeel, met weging en actueel) zoals de projectleider het in de lokale D-OmniTwin-database heeft ingericht: 251 plekken, 245 indicatoren. Vult het profiel aan: wat er al is, blijft staan.",
     "dct:publisher": "https://identifier.overheid.nl/tooi/id/gemeente/gm1900",
     "dct:accessRights": "http://publications.europa.eu/resource/authority/access-right/PUBLIC",
     "dct:license": "http://standaarden.overheid.nl/owms/terms/licentieonbekend",

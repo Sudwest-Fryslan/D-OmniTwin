@@ -93,7 +93,14 @@ FRIESE_GM_CODES = [
 # Indicatoren van D-OmniTwin (namen en UUID's uit init_data/sample/2_brondata/sample_indicatoren.csv):
 # naam -> (uuid, eenheid, interpretatie_logica, categorie). Leeftijdsgroepen zijn neutraal: geen oordeel (#236).
 INDICATOREN = {
-    "Inwoners": ("31f70dff-c116-4267-bef0-d15b0ff4c020", "aantal", "pos_is_pos", ""),
+    "Inwoners": ("31f70dff-c116-4267-bef0-d15b0ff4c020", "aantal", "neutraal", ""),
+    "Mannen": (str(uuid.uuid5(uuid.UUID("6f1d3c2a-0b7e-4c8e-9a51-d0a1b2c3e4f5"), "Mannen")), "aantal", "neutraal", ""),
+    "Vrouwen": (
+        str(uuid.uuid5(uuid.UUID("6f1d3c2a-0b7e-4c8e-9a51-d0a1b2c3e4f5"), "Vrouwen")),
+        "aantal",
+        "neutraal",
+        "",
+    ),
     "0-15 jaar": ("356a2329-eadb-494f-a09d-906a3db264d4", "Aantal", "neutraal", ""),
     "15-25 jaar": ("026bcd11-ace5-4ec7-adbc-c06c324315cd", "Aantal", "neutraal", ""),
     "25-45 jaar": ("e6dd31a1-a056-4c07-a48c-1d4517269f1e", "Aantal", "neutraal", ""),
@@ -105,7 +112,7 @@ INDICATOREN = {
     "Eenpersoonshuishoudens": ("257494f4-9e51-4a4a-a662-feabfe9758b0", "aantal", "pos_is_pos", ""),
     "Huishoudens zonder kind": ("428c1232-0213-491b-ad0c-56dcc82a8c59", "aantal", "pos_is_pos", ""),
     "Huishoudens met kind": ("ad3b0509-3c14-49f8-aa10-4b3b391a2d84", "aantal", "pos_is_pos", ""),
-    "Bevolkingsdichtheid": ("f18b2c78-871b-48a7-b08f-fa743e589db8", "inw/km²", "pos_is_pos", ""),
+    "Bevolkingsdichtheid": ("f18b2c78-871b-48a7-b08f-fa743e589db8", "inw/km²", "neutraal", ""),
     "Woningvoorraad": ("e3d59c6a-adf9-4bad-b842-98ce71760935", "aantal", "pos_is_pos", ""),
     "Gemiddelde WOZ-waarde": ("7053d6a5-2bcf-4254-b089-79852f12d9aa", "x 1 000 euro", "pos_is_pos", ""),
     "Koopwoningen": ("a0bbfd44-bacd-4434-bc8d-3a5204d65637", "percentage", "pos_is_pos", ""),
@@ -135,6 +142,8 @@ INDICATOREN = {
 # zodat de use case en dit pakket dezelfde indicator vullen.
 _NAMESPACE_AFGELEID = uuid.UUID("6f1d3c2a-0b7e-4c8e-9a51-d0a1b2c3e4f5")
 AFGELEID = {
+    "Mannen (%)": {"teller": "Mannen", "noemer": "Inwoners", "factor": 100, "eenheid": "%", "logica": "neutraal"},
+    "Vrouwen (%)": {"teller": "Vrouwen", "noemer": "Inwoners", "factor": 100, "eenheid": "%", "logica": "neutraal"},
     "65+ jaar (%)": {"teller": "65+ jaar", "noemer": "Inwoners", "factor": 100, "eenheid": "%", "logica": "neutraal"},
     "Eenpersoonshuishoudens (%)": {
         "teller": "Eenpersoonshuishoudens",
@@ -158,6 +167,30 @@ for _naam, _a in AFGELEID.items():
         "",
     )
 
+# CBS-definities voor stuurdata / verse installaties (#608)
+OMSCHRIJVINGEN = {
+    "Inwoners": (
+        "Totaal aantal inwoners op 1 januari volgens de Basisregistratie Personen (BRP), "
+        "door het CBS om privacyredenen afgerond op veelvouden van 5 (CBS Kerncijfers wijken en buurten, kolom AantalInwoners_5)."
+    ),
+    "Mannen": (
+        "Aantal mannelijke inwoners op 1 januari volgens de Basisregistratie Personen (BRP), "
+        "door het CBS om privacyredenen afgerond op veelvouden van 5 (CBS Kerncijfers wijken en buurten, kolom Mannen_6)."
+    ),
+    "Vrouwen": (
+        "Aantal vrouwelijke inwoners op 1 januari volgens de Basisregistratie Personen (BRP), "
+        "door het CBS om privacyredenen afgerond op veelvouden van 5 (CBS Kerncijfers wijken en buurten, kolom Vrouwen_7)."
+    ),
+    "Mannen (%)": (
+        "Aandeel mannelijke inwoners op 1 januari als percentage van het totaal aantal inwoners "
+        "(afgeleid uit Mannen / Inwoners * 100 op basis van CBS Kerncijfers wijken en buurten)."
+    ),
+    "Vrouwen (%)": (
+        "Aandeel vrouwelijke inwoners op 1 januari als percentage van het totaal aantal inwoners "
+        "(afgeleid uit Vrouwen / Inwoners * 100 op basis van CBS Kerncijfers wijken en buurten)."
+    ),
+}
+
 
 def _reeks(stam, n2019, n2020, n2021, n2022, n2023, n2024, n2025, n2026):
     """Kolom per jaar voor een CBS-stam met wisselend volgnummer; None = niet in die tabel."""
@@ -169,6 +202,8 @@ def _reeks(stam, n2019, n2020, n2021, n2022, n2023, n2024, n2025, n2026):
 # Jaren zonder kolom ontbreken bewust (CBS publiceert de variabele dan niet).
 MAPPING = {
     "Inwoners": _reeks("AantalInwoners", 5, 5, 5, 5, 5, 5, 5, 5),
+    "Mannen": _reeks("Mannen", 6, 6, 6, 6, 6, 6, 6, 6),
+    "Vrouwen": _reeks("Vrouwen", 7, 7, 7, 7, 7, 7, 7, 7),
     "0-15 jaar": _reeks("k_0Tot15Jaar", 8, 8, 8, 8, 8, 8, 8, 8),
     "15-25 jaar": _reeks("k_15Tot25Jaar", 9, 9, 9, 9, 9, 9, 9, 9),
     "25-45 jaar": _reeks("k_25Tot45Jaar", 10, 10, 10, 10, 10, 10, 10, 10),
