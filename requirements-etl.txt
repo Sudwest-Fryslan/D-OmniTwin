@@ -21,4 +21,4 @@ python-dateutil>=4.0.0
 
 # --- Visualisatie ---
 matplotlib>=3.11.2
-pydeck>=0.9.3
+pydeck>=0.9.4
