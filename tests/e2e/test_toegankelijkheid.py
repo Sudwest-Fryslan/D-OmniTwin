@@ -266,8 +266,10 @@ def test_580_escape_bij_inspectie_en_zwevend_venster(app_page):
     venster = page.locator("#kompas-window")
 
     # Focus op de kaart: Escape stopt de inspectie, venster blijft open
-    _inspectie_aan(page)
+    # Klik vóór inspectie-aan, anders opent DeckGL.onClick #wms-feature-info-paneel en sluit Escape eerst dat paneel
     page.locator("#map").click(position={"x": 400, "y": 400})
+    assert not page.evaluate(FOCUS_IN, "#kompas-window")
+    _inspectie_aan(page)
     page.keyboard.press("Escape")
     assert page.evaluate("() => window.isWmsInspectieActief()") is False
     expect(venster).to_be_visible()
