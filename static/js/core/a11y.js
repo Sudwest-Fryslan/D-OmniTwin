@@ -80,7 +80,7 @@
         if (opts.labelledBy) dialog.setAttribute('aria-labelledby', opts.labelledBy);
         if (!dialog.hasAttribute('tabindex')) dialog.setAttribute('tabindex', '-1');
 
-        const handle = { dialog, closed: false };
+        const handle = { dialog, modal, closed: false };
 
         function onKeydown(e) {
             if (handle.closed || stack[stack.length - 1] !== handle) return;
@@ -146,5 +146,11 @@
         return handle;
     }
 
-    window.A11y = { prefersReducedMotion, motionDuration, cameraTransition, openDialog, focusables };
+    // Alleen modale dialogen: een niet-modaal venster (zwevend Kompas, rondleiding) handelt
+    // Escape zelf af als de focus erin staat (#580)
+    function hasOpenModalDialog() {
+        return stack.some((h) => !h.closed && h.modal);
+    }
+
+    window.A11y = { prefersReducedMotion, motionDuration, cameraTransition, openDialog, focusables, hasOpenModalDialog };
 })();

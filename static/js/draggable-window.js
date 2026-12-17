@@ -6,8 +6,9 @@
  */
 
 class DraggableWindow {
-    constructor(windowId) {
+    constructor(windowId, opts = {}) {
         this.window = document.getElementById(windowId);
+        this.onClose = typeof opts.onClose === 'function' ? opts.onClose : null;
         if (!this.window) {
             console.error(`❌ Window element not found: ${windowId}`);
             return;
@@ -252,7 +253,7 @@ class DraggableWindow {
         return this.window.style.display !== 'none';
     }
 
-    open() {
+    open(opts = {}) {
         this.window.style.display = 'flex';
         this.window.classList.add('opening');
         this.window.classList.remove('closing');
@@ -269,12 +270,16 @@ class DraggableWindow {
             this.window.classList.remove('opening');
         }, 250);
 
-        // Niet-modale dialoog: focus het venster in, Escape sluit, focus terug bij sluiten (#67)
+        // Niet-modale dialoog: focus het venster in, Escape sluit, focus terug bij sluiten (#67 / #580)
         if (window.A11y && !this.dialog) {
-            this.dialog = window.A11y.openDialog(this.window, {
+            const dialogOpts = {
                 modal: false,
                 onEscape: () => this.close(),
-            });
+            };
+            if (opts.returnFocus) {
+                dialogOpts.returnFocus = opts.returnFocus;
+            }
+            this.dialog = window.A11y.openDialog(this.window, dialogOpts);
         }
 
         // Trigger kompas resize
@@ -294,6 +299,7 @@ class DraggableWindow {
             this.dialog.close();
             this.dialog = null;
         }
+        this.onClose?.();
 
         setTimeout(() => {
             this.window.style.display = 'none';

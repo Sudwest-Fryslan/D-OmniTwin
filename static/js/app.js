@@ -294,7 +294,14 @@ getFillColor: d => {
             initDeckGL();
             // Initialize Floating Windows FIRST
             if (window.DraggableWindow) {
-                state.kompasWindow = new DraggableWindow('kompas-window');
+                state.kompasWindow = new DraggableWindow('kompas-window', {
+                    onClose: () => {
+                        document.querySelectorAll('#right-tab-bar .tab-button').forEach(btn => {
+                            btn.classList.remove('active');
+                            btn.setAttribute('aria-expanded', 'false');
+                        });
+                    },
+                });
             } else {
                 console.error('❌ DraggableWindow class not found');
             }
@@ -551,13 +558,24 @@ function setupTabBar() {
 
 function closeLinkerDock() {
     const container = document.querySelector('.panel-container');
-    if (container) container.classList.remove('open');
+    const vorigeActief = state.activePanelId;
+    const focusWasBinnen = !!(container && document.activeElement && container.contains(document.activeElement));
+    if (container) {
+        container.classList.remove('open');
+        container.inert = true;
+    }
     state.activePanelId = null;
 
     document.querySelectorAll('#left-tab-bar .tab-button').forEach(btn => {
         btn.classList.remove('active');
         btn.setAttribute('aria-expanded', 'false');
     });
+
+    if (focusWasBinnen) {
+        const terugKnop = (vorigeActief && document.querySelector(`#left-tab-bar .tab-button[data-panel="${vorigeActief}"]`))
+            || document.querySelector('#left-tab-bar .tab-button');
+        terugKnop?.focus?.();
+    }
 
     const resetBtn = document.getElementById('reset-indicator-btn');
     if (resetBtn) resetBtn.style.display = 'none';
@@ -603,7 +621,10 @@ function openLinkerPanel(panelId) {
         resetBtn.style.display = (id === 'legenda' && state.currentIndicator) ? 'inline-flex' : 'none';
     }
 
-    if (container) container.classList.add('open');
+    if (container) {
+        container.classList.add('open');
+        container.inert = false;
+    }
     state.activePanelId = id;
 
     document.querySelectorAll('#left-tab-bar .tab-button').forEach(btn => {
@@ -2403,6 +2424,8 @@ function initWmsInspectieUi() {
     // Capture-fase: voorkom dat de bestaande Escape-handler (r. 326) de actieve indicator wist (#530)
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
+        // #580: laat een geopende modale dialoog voorgaan; het zwevende Kompasvenster en de rondleiding niet
+        if (window.A11y?.hasOpenModalDialog?.() || document.querySelector('dialog[open]')) return;
         const paneel = document.getElementById('wms-feature-info-paneel');
         if (paneel && !paneel.hidden) {
             e.preventDefault();
@@ -4752,10 +4775,16 @@ function openRechterDock(tab = 'kompas', reloadData = true, manualOpen = false) 
     }
 
     if (isFloating) {
-        if (state.kompasWindow) state.kompasWindow.open();
-        else if (floatEl) floatEl.style.display = 'flex';
+        if (state.kompasWindow) {
+            const terugTab = document.querySelector(`#right-tab-bar .tab-button[data-panel="${tab}"]`)
+                || document.querySelector('#right-tab-bar .tab-button');
+            state.kompasWindow.open({ returnFocus: terugTab });
+        } else if (floatEl) {
+            floatEl.style.display = 'flex';
+        }
     } else if (dockEl) {
         dockEl.classList.remove('collapsed');
+        dockEl.inert = false;
     }
 
     switchDockTab(tab);
@@ -4781,11 +4810,14 @@ function closeRechterDock(manual = true) {
     const floatEl = document.getElementById('kompas-window');
     const isFloating = window.state?.dockMode === 'floating';
 
+    const focusWasInDock = !!(dockEl && document.activeElement && dockEl.contains(document.activeElement));
+
     if (isFloating) {
         if (state.kompasWindow) state.kompasWindow.close();
         else if (floatEl) floatEl.style.display = 'none';
     } else if (dockEl) {
         dockEl.classList.add('collapsed');
+        dockEl.inert = true;
         updateMapPadding(false);
     }
 
@@ -4793,6 +4825,13 @@ function closeRechterDock(manual = true) {
         btn.classList.remove('active');
         btn.setAttribute('aria-expanded', 'false');
     });
+
+    if (focusWasInDock) {
+        const terugTab = state.activeRightTab
+            ? document.querySelector(`#right-tab-bar .tab-button[data-panel="${state.activeRightTab}"]`)
+            : null;
+        (terugTab || document.querySelector('#right-tab-bar .tab-button'))?.focus?.();
+    }
 }
 window.closeRechterDock = closeRechterDock;
 
@@ -4874,11 +4913,20 @@ function setDockMode(mode) {
         if (dockBody && floatContent && dockBody.parentElement !== floatContent) {
             floatContent.appendChild(dockBody);
         }
-        if (dockEl) dockEl.classList.add('collapsed');
+        if (dockEl) {
+            dockEl.classList.add('collapsed');
+            dockEl.inert = true;
+        }
         updateMapPadding(false);
 
-        if (state.kompasWindow) state.kompasWindow.open();
-        else if (floatEl) floatEl.style.display = 'flex';
+        if (state.kompasWindow) {
+            const actieveTab = state.activeRightTab || 'kompas';
+            const terugTab = document.querySelector(`#right-tab-bar .tab-button[data-panel="${actieveTab}"]`)
+                || document.querySelector('#right-tab-bar .tab-button');
+            state.kompasWindow.open({ returnFocus: terugTab });
+        } else if (floatEl) {
+            floatEl.style.display = 'flex';
+        }
 
         if (detachBtn) {
             detachBtn.title = 'Vastzetten in rechter dock';
@@ -4891,7 +4939,10 @@ function setDockMode(mode) {
         if (state.kompasWindow) state.kompasWindow.close();
         else if (floatEl) floatEl.style.display = 'none';
 
-        if (dockEl) dockEl.classList.remove('collapsed');
+        if (dockEl) {
+            dockEl.classList.remove('collapsed');
+            dockEl.inert = false;
+        }
         updateMapPadding(true);
 
         if (detachBtn) {
@@ -6304,7 +6355,11 @@ function initOnboarding() {
         tourBtn.addEventListener('click', () => {
             dismissWelcomeModal();
             if (typeof window.startRondleiding === 'function') {
-                window.startRondleiding(document.getElementById('info-tour-btn') || document.querySelector('[data-panel="info"]'));
+                const infoTourBtn = document.getElementById('info-tour-btn');
+                const trigger = (infoTourBtn && !infoTourBtn.closest('[hidden], [inert], .collapsed'))
+                    ? infoTourBtn
+                    : (document.querySelector('#right-tab-bar [data-panel="info"]') || document.querySelector('[data-panel="info"]'));
+                window.startRondleiding(trigger);
             }
         });
     }

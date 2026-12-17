@@ -60,10 +60,13 @@ def _run_chat_js(expressie: str):
             f"console.log(JSON.stringify(({expressie})));",
         ]
     )
+    # Via stdin in plaats van `node -e`: geen limiet op de opdrachtregel, en UTF-8 ook op Windows
     proc = subprocess.run(
-        ["node", "-e", code],
+        ["node", "-"],
+        input=code,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     return json.loads(proc.stdout)
