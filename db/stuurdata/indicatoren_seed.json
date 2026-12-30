@@ -1628,17 +1628,6 @@
     "heeft_data": false
   },
   {
-    "naam": "Inwoners",
-    "code": null,
-    "eenheid": "aantal",
-    "titel": "Kwaliteit van leven",
-    "thema": "Meedoen",
-    "onderdeel": "Netwerk",
-    "bron": "",
-    "score_type": "+/+",
-    "heeft_data": false
-  },
-  {
     "naam": "Meedoen",
     "code": null,
     "eenheid": "",
@@ -2355,12 +2344,67 @@
     "heeft_data": false
   },
   {
+    "naam": "Inwoners",
+    "code": "CBS_AANTALINWONERS_5",
+    "eenheid": "aantal",
+    "titel": "Samenstelling",
+    "thema": "Bevolking",
+    "onderdeel": "Inwoners",
+    "bron": "CBS Kerncijfers wijken en buurten",
+    "score_type": "+/+",
+    "heeft_data": true
+  },
+  {
+    "naam": "Mannen",
+    "code": "CBS_MANNEN_6",
+    "eenheid": "aantal",
+    "titel": "Samenstelling",
+    "thema": "Bevolking",
+    "onderdeel": "Inwoners",
+    "bron": "CBS Kerncijfers wijken en buurten",
+    "score_type": "+/+",
+    "heeft_data": true
+  },
+  {
+    "naam": "Vrouwen",
+    "code": "CBS_VROUWEN_7",
+    "eenheid": "aantal",
+    "titel": "Samenstelling",
+    "thema": "Bevolking",
+    "onderdeel": "Inwoners",
+    "bron": "CBS Kerncijfers wijken en buurten",
+    "score_type": "+/+",
+    "heeft_data": true
+  },
+  {
+    "naam": "Mannen (%)",
+    "code": "CBS_MANNEN_PCT",
+    "eenheid": "%",
+    "titel": "Samenstelling",
+    "thema": "Bevolking",
+    "onderdeel": "Inwoners",
+    "bron": "CBS Kerncijfers wijken en buurten",
+    "score_type": "+/+",
+    "heeft_data": true
+  },
+  {
+    "naam": "Vrouwen (%)",
+    "code": "CBS_VROUWEN_PCT",
+    "eenheid": "%",
+    "titel": "Samenstelling",
+    "thema": "Bevolking",
+    "onderdeel": "Inwoners",
+    "bron": "CBS Kerncijfers wijken en buurten",
+    "score_type": "+/+",
+    "heeft_data": true
+  },
+  {
     "naam": "Bevolkingsdichtheid",
     "code": "CBS_BEVOLKINGSDICHTHEID",
     "eenheid": "inw/km²",
     "titel": "Samenstelling",
     "thema": "Bevolking",
-    "onderdeel": "Huishoudens",
+    "onderdeel": "Inwoners",
     "bron": "CBS 84799NED",
     "score_type": "+/+",
     "heeft_data": true

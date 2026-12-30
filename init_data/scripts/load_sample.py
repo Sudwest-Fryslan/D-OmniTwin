@@ -255,6 +255,7 @@ def import_indicatoren(conn):
     if standaard:
         import download_cbs_kerncijfers as cbs
 
+        omschrijvingen = getattr(cbs, "OMSCHRIJVINGEN", {})
         voor = len(unique_indicators)
         for naam, (ind_uuid, eenheid, logica, categorie) in cbs.INDICATOREN.items():
             unique_indicators.setdefault(
@@ -266,6 +267,7 @@ def import_indicatoren(conn):
                     "categorie": categorie or None,
                     "interpretatie_logica": logica or "pos_is_pos",
                     "bron": "CBS Kerncijfers wijken en buurten",
+                    "omschrijving": omschrijvingen.get(naam) or None,
                 },
             )
         print(f"   📂 {len(unique_indicators) - voor} CBS-indicatoren uit het recept (init_data/cbs)")
@@ -287,14 +289,15 @@ def import_indicatoren(conn):
             cur.execute("SAVEPOINT sp_ind")
             cur.execute(
                 """
-                INSERT INTO indicatoren (uuid, naam, code, eenheid, categorie, interpretatie_logica, bron, score_type, status, is_actief)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'O', TRUE)
+                INSERT INTO indicatoren (uuid, naam, code, eenheid, categorie, interpretatie_logica, bron, omschrijving, score_type, status, is_actief)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'O', TRUE)
                 ON CONFLICT (uuid) DO UPDATE SET
                     naam = EXCLUDED.naam,
                     eenheid = COALESCE(EXCLUDED.eenheid, indicatoren.eenheid),
                     categorie = COALESCE(EXCLUDED.categorie, indicatoren.categorie),
                     interpretatie_logica = COALESCE(EXCLUDED.interpretatie_logica, indicatoren.interpretatie_logica),
                     bron = COALESCE(EXCLUDED.bron, indicatoren.bron),
+                    omschrijving = COALESCE(NULLIF(indicatoren.omschrijving, ''), EXCLUDED.omschrijving),
                     score_type = EXCLUDED.score_type,
                     is_actief = TRUE,
                     updated_at = CURRENT_TIMESTAMP;
@@ -307,6 +310,7 @@ def import_indicatoren(conn):
                     ind["categorie"],
                     ind["interpretatie_logica"],
                     ind["bron"],
+                    ind.get("omschrijving"),
                     score_type,
                 ),
             )

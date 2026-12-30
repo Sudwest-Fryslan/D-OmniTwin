@@ -1078,15 +1078,6 @@
    "kwadrant": "Kwaliteit van leven",
    "thema": "Meedoen",
    "onderdeel": "Netwerk",
-   "indicator_uuid": "31f70dff-c116-4267-bef0-d15b0ff4c020",
-   "indicator_naam": "Inwoners",
-   "weging": 1.0,
-   "is_actueel": false
-  },
-  {
-   "kwadrant": "Kwaliteit van leven",
-   "thema": "Meedoen",
-   "onderdeel": "Netwerk",
    "indicator_uuid": "c24bfe4e-a657-4026-9ce1-e301c6fb5ac1",
    "indicator_naam": "Internet",
    "weging": 1.0,
@@ -2121,9 +2112,54 @@
   {
    "kwadrant": "Samenstelling",
    "thema": "Bevolking",
-   "onderdeel": "Huishoudens",
+   "onderdeel": "Inwoners",
+   "indicator_uuid": "31f70dff-c116-4267-bef0-d15b0ff4c020",
+   "indicator_naam": "Inwoners",
+   "weging": 1.0,
+   "is_actueel": true
+  },
+  {
+   "kwadrant": "Samenstelling",
+   "thema": "Bevolking",
+   "onderdeel": "Inwoners",
    "indicator_uuid": "f18b2c78-871b-48a7-b08f-fa743e589db8",
    "indicator_naam": "Bevolkingsdichtheid",
+   "weging": 1.0,
+   "is_actueel": true
+  },
+  {
+   "kwadrant": "Samenstelling",
+   "thema": "Bevolking",
+   "onderdeel": "Inwoners",
+   "indicator_uuid": "9c0a59ba-a18f-538b-9be2-09fdbfc7cfd3",
+   "indicator_naam": "Mannen",
+   "weging": 1.0,
+   "is_actueel": true
+  },
+  {
+   "kwadrant": "Samenstelling",
+   "thema": "Bevolking",
+   "onderdeel": "Inwoners",
+   "indicator_uuid": "5a45c6d8-e7b6-5e2d-b2f7-c4aeae99c76a",
+   "indicator_naam": "Vrouwen",
+   "weging": 1.0,
+   "is_actueel": true
+  },
+  {
+   "kwadrant": "Samenstelling",
+   "thema": "Bevolking",
+   "onderdeel": "Inwoners",
+   "indicator_uuid": "13e5abb9-d62d-505b-9336-baa133d6cffd",
+   "indicator_naam": "Mannen (%)",
+   "weging": 1.0,
+   "is_actueel": true
+  },
+  {
+   "kwadrant": "Samenstelling",
+   "thema": "Bevolking",
+   "onderdeel": "Inwoners",
+   "indicator_uuid": "634673a2-4d34-5dbd-bc68-f28832228c0c",
+   "indicator_naam": "Vrouwen (%)",
    "weging": 1.0,
    "is_actueel": true
   },

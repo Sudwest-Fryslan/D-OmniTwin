@@ -52,7 +52,7 @@
       "prioriteit": "Must",
       "bron": "CBS OData, Kerncijfers wijken en buurten 2019–2026 (open, CC BY 4.0)",
       "verwacht": {
-        "regels": "186.756 (heel Fryslân, 8 jaargangen; gelijk aan controle.rijen_totaal in init_data/cbs/datapackage.json)",
+        "regels": "225.421 (heel Fryslân, 8 jaargangen; gelijk aan controle.rijen_totaal in init_data/cbs/datapackage.json)",
         "n": "leeg: CBS onderdrukt zelf (bron-onderdrukt)"
       }
     }
@@ -62,7 +62,7 @@
       "type": "aantal",
       "dataset": "cbs-kerncijfers",
       "minimaal": 180000,
-      "omschrijving": "alle jaargangen voor heel Fryslân (nu 186.756)"
+      "omschrijving": "alle jaargangen voor heel Fryslân (nu 225.421)"
     },
     {
       "type": "api",

@@ -100,7 +100,6 @@ Kwaliteit van leven,Meedoen,Netwerk,Familie,N,,
 Kwaliteit van leven,Meedoen,Netwerk,Vrienden,N,,
 Kwaliteit van leven,Meedoen,Netwerk,Buren,N,,
 Kwaliteit van leven,Meedoen,Netwerk,Buurtgenoten,N,,
-Kwaliteit van leven,Meedoen,Netwerk,Inwoners,N,,
 Kwaliteit van leven,Meedoen,Netwerk,Internet,N,,
 Kwaliteit van leven,Meedoen,Netwerk,Voldoende,N,,
 Kwaliteit van leven,Meedoen,Netwerk,Echt praten,N,,
@@ -189,6 +188,12 @@ Samenstelling,Bebouwing,Eigendom,wozwaard m2,N,,
 Samenstelling,Bebouwing,Eigendom,particulier,J,Kerncijfers wijken en buurten,In bezit overige verhuurders
 Samenstelling,Bebouwing,Eigendom,cooperatief,J,Kerncijfers_wijken_en_buurten_2023 (CBS),In bezit woningcorporatie
 Samenstelling,Bebouwing,Eigendom,koop,J,Kerncijfers wijken en buurten (CBS),Koopwoningen
+Samenstelling,Bevolking,Inwoners,Inwoners,J,Kerncijfers wijken en buurten (CBS),Aantal inwoners
+Samenstelling,Bevolking,Inwoners,Bevolkingsdichtheid,J,Kerncijfers wijken en buurten (CBS),Bevolkingsdichtheid
+Samenstelling,Bevolking,Inwoners,Mannen,J,Kerncijfers wijken en buurten (CBS),Mannen
+Samenstelling,Bevolking,Inwoners,Vrouwen,J,Kerncijfers wijken en buurten (CBS),Vrouwen
+Samenstelling,Bevolking,Inwoners,Mannen (%),J,Kerncijfers wijken en buurten (CBS),Mannen (%)
+Samenstelling,Bevolking,Inwoners,Vrouwen (%),J,Kerncijfers wijken en buurten (CBS),Vrouwen (%)
 Samenstelling,Bevolking,Cultuur,vorige woonwijk,N,,
 Samenstelling,Bevolking,Cultuur,herkomst,N,,
 Samenstelling,Bevolking,Cultuur,leefstijl,N,,
