@@ -190,7 +190,7 @@ def csv_bestandsnaam(paneel: dict[str, Any], datum: str) -> str:
 _SQL_INDICATOR = text("""
     SELECT uuid::text AS uuid, naam, code, omschrijving, ontologische_beschrijving, eenheid,
            COALESCE(score_type, '+/+') AS score_type, bron
-    FROM indicatoren WHERE uuid = CAST(:ind AS uuid)
+    FROM indicatoren WHERE uuid = CAST(:ind AS uuid) AND is_actief = true
 """)
 
 # Waarde per gebied: in het gekozen jaar, of de recentste (scenario current)

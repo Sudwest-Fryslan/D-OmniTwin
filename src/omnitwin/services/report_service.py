@@ -1150,6 +1150,7 @@ class ReportDataService:
             JOIN indicatoren i ON gd.indicator_uuid = i.uuid
             WHERE gd.gebied_id = ANY(:gebied_ids)
               AND i.naam = 'Inwoners'
+              AND i.is_actief = true
               AND COALESCE(gd.scenario_id, 'current') = 'current'
               AND gd.jaar = (
                   SELECT MAX(gd2.jaar)
