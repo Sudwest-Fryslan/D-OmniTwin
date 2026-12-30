@@ -329,7 +329,16 @@ def get_indicatoren(
             i.gevalideerd_op,
             i.is_actief,
             i.vervangen_door_id,
-            i.polariteit
+            i.polariteit,
+            COALESCE(
+                (
+                    SELECT ARRAY_AGG(DISTINCT kc.naam ORDER BY kc.naam)
+                    FROM kompas_indicator_mapping kim
+                    JOIN kompas_configuraties kc ON kc.id = kim.config_id AND kc.is_actief = true
+                    WHERE kim.indicator_uuid = i.uuid
+                ),
+                ARRAY[]::text[]
+            ) AS actieve_kompas_profielen
         FROM indicatoren i
         LEFT JOIN color_schemas cs ON i.color_schema_id = cs.id
         WHERE 1=1
@@ -398,6 +407,7 @@ def get_indicatoren(
                 "is_actief": row[13],
                 "vervangen_door_id": str(row[14]) if row[14] else None,
                 "polariteit": row[15],
+                "actieve_kompas_profielen": list(row[16] or []),
             }
             for row in rows
         ],
@@ -438,7 +448,16 @@ def get_indicator(
             i.bron_systeem_api,
             i.bron_tabel_referentie,
             i.laatste_check_datum,
-            i.polariteit
+            i.polariteit,
+            COALESCE(
+                (
+                    SELECT ARRAY_AGG(DISTINCT kc.naam ORDER BY kc.naam)
+                    FROM kompas_indicator_mapping kim
+                    JOIN kompas_configuraties kc ON kc.id = kim.config_id AND kc.is_actief = true
+                    WHERE kim.indicator_uuid = i.uuid
+                ),
+                ARRAY[]::text[]
+            ) AS actieve_kompas_profielen
         FROM indicatoren i
         LEFT JOIN color_schemas cs ON i.color_schema_id = cs.id
         LEFT JOIN users u ON i.gevalideerd_door = u.id
@@ -475,6 +494,7 @@ def get_indicator(
         "bron_tabel_referentie": row[20],
         "laatste_check_datum": row[21].isoformat() if row[21] else None,
         "polariteit": row[22],
+        "actieve_kompas_profielen": list(row[23] or []),
     }
 
 
@@ -519,6 +539,18 @@ def update_indicator(
         updates.append("admin_notes = :admin_notes")
         params["admin_notes"] = data.admin_notes
     if data.is_actief is not None:
+        if data.is_actief is True:
+            bestaand = db.execute(
+                text("SELECT vervangen_door_id FROM indicatoren WHERE uuid = :uuid"),
+                {"uuid": str(uuid)},
+            ).fetchone()
+            if not bestaand:
+                raise HTTPException(404, f"Indicator {uuid} not found")
+            if bestaand[0] is not None:
+                raise HTTPException(
+                    409,
+                    "Deze indicator is samengevoegd via deduplicatie en kan niet opnieuw worden geactiveerd.",
+                )
         updates.append("is_actief = :is_actief")
         params["is_actief"] = data.is_actief
 

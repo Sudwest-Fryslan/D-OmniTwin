@@ -34,6 +34,7 @@ export interface Indicator {
     admin_notes: string | null;
     is_actief?: boolean;
     vervangen_door_id?: string | null;
+    actieve_kompas_profielen?: string[];
     // Ontologie validatie velden (Sprint 9 Track B)
     ontologie_status?: OntologieStatus;
     ontologische_beschrijving?: string | null;

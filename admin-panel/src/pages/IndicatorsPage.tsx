@@ -24,6 +24,11 @@ const OntologieStatusBadge: React.FC<{ status?: OntologieStatus | null }> = ({ s
     );
 };
 
+const haalFoutmelding = (error: unknown, fallback: string): string => {
+    const detail = (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+    return typeof detail === 'string' && detail.trim() ? detail : fallback;
+};
+
 export const IndicatorsPage: React.FC = () => {
     const [indicators, setIndicators] = useState<Indicator[]>([]);
     const [total, setTotal] = useState(0);
@@ -48,6 +53,9 @@ export const IndicatorsPage: React.FC = () => {
 
     const [editForm, setEditForm] = useState<IndicatorUpdate>({});
     const [saving, setSaving] = useState(false);
+    const [foutmelding, setFoutmelding] = useState<string | null>(null);
+    const [statusmelding, setStatusmelding] = useState<string | null>(null);
+    const [teDeactiveren, setTeDeactiveren] = useState<{ indicator: Indicator; bron: 'tabel' | 'formulier' } | null>(null);
 
     // Validatie state
     const [validatieBeschrijving, setValidatieBeschrijving] = useState('');
@@ -80,6 +88,7 @@ export const IndicatorsPage: React.FC = () => {
                 setTotal(res.data.total);
             } catch (error) {
                 console.error('Error fetching indicators:', error);
+                setFoutmelding(haalFoutmelding(error, 'Indicatoren konden niet worden geladen.'));
             } finally {
                 setLoading(false);
             }
@@ -90,6 +99,8 @@ export const IndicatorsPage: React.FC = () => {
     }, [search, metData, isActiefParam, offset]);
 
     const handleSelectIndicator = async (uuid: string) => {
+        setFoutmelding(null);
+        setStatusmelding(null);
         try {
             const res = await indicatorenAPI.getOne(uuid);
             setSelectedIndicator(res.data);
@@ -109,52 +120,117 @@ export const IndicatorsPage: React.FC = () => {
             );
         } catch (error) {
             console.error('Error fetching indicator:', error);
+            setFoutmelding(haalFoutmelding(error, 'Indicatorgegevens konden niet worden geladen.'));
         }
     };
 
-    const handleToggleActief = async (indicator: Indicator, e?: React.MouseEvent) => {
-        if (e) e.stopPropagation();
-        const nieuweStatus = indicator.is_actief === false;
+    const voerToggleUit = async (indicator: Indicator, nieuweStatus: boolean) => {
+        setFoutmelding(null);
+        setStatusmelding(null);
         try {
             const res = await indicatorenAPI.update(indicator.uuid, { is_actief: nieuweStatus });
             if (selectedIndicator?.uuid === indicator.uuid) {
                 setSelectedIndicator(res.data);
                 setEditForm(prev => ({ ...prev, is_actief: nieuweStatus }));
             }
-            setIndicators(prev => prev.map(ind => ind.uuid === indicator.uuid ? { ...ind, is_actief: nieuweStatus } : ind));
+            if (statusFilter !== 'alle') {
+                setIndicators(prev => prev.filter(ind => ind.uuid !== indicator.uuid));
+                setTotal(prev => Math.max(0, prev - 1));
+            } else {
+                setIndicators(prev => prev.map(ind => ind.uuid === indicator.uuid ? { ...ind, is_actief: nieuweStatus } : ind));
+            }
+            setStatusmelding(
+                nieuweStatus
+                    ? `Indicator "${indicator.naam}" is geactiveerd.`
+                    : `Indicator "${indicator.naam}" is gedeactiveerd en verborgen in viewer en Kompas.`
+            );
         } catch (error) {
             console.error('Error toggling indicator status:', error);
+            setFoutmelding(haalFoutmelding(error, `Status van "${indicator.naam}" kon niet worden bijgewerkt.`));
+        }
+    };
+
+    const handleToggleActief = async (indicator: Indicator, e?: React.MouseEvent) => {
+        if (e) e.stopPropagation();
+        if (indicator.vervangen_door_id) return;
+        const isNuActief = indicator.is_actief !== false;
+        const nieuweStatus = !isNuActief;
+        if (isNuActief && (indicator.actieve_kompas_profielen?.length ?? 0) > 0) {
+            setTeDeactiveren({ indicator, bron: 'tabel' });
+            return;
+        }
+        await voerToggleUit(indicator, nieuweStatus);
+    };
+
+    const voerSaveUit = async () => {
+        if (!selectedIndicator) return;
+        setSaving(true);
+        setFoutmelding(null);
+        setStatusmelding(null);
+        try {
+            let payload: IndicatorUpdate = editForm;
+            if (selectedIndicator.vervangen_door_id) {
+                const { is_actief: _negeer, ...rest } = editForm;
+                void _negeer;
+                payload = rest;
+            }
+            const res = await indicatorenAPI.update(selectedIndicator.uuid, payload);
+            setSelectedIndicator(res.data);
+            const listRes = await indicatorenAPI.getAll({ search, met_data: metData, is_actief: isActiefParam, limit, offset });
+            setIndicators(listRes.data.indicatoren);
+            setTotal(listRes.data.total);
+            setStatusmelding(`Wijzigingen voor "${res.data.naam}" zijn opgeslagen.`);
+        } catch (error) {
+            console.error('Error saving indicator:', error);
+            setFoutmelding(haalFoutmelding(error, `Opslaan van "${selectedIndicator.naam}" is mislukt.`));
+        } finally {
+            setSaving(false);
         }
     };
 
     const handleSave = async () => {
         if (!selectedIndicator) return;
-        setSaving(true);
-        try {
-            const res = await indicatorenAPI.update(selectedIndicator.uuid, editForm);
-            setSelectedIndicator(res.data);
-            const listRes = await indicatorenAPI.getAll({ search, met_data: metData, is_actief: isActiefParam, limit, offset });
-            setIndicators(listRes.data.indicatoren);
-        } catch (error) {
-            console.error('Error saving indicator:', error);
-        } finally {
-            setSaving(false);
+        if (
+            !selectedIndicator.vervangen_door_id
+            && selectedIndicator.is_actief !== false
+            && editForm.is_actief === false
+            && (selectedIndicator.actieve_kompas_profielen?.length ?? 0) > 0
+        ) {
+            setTeDeactiveren({ indicator: selectedIndicator, bron: 'formulier' });
+            return;
+        }
+        await voerSaveUit();
+    };
+
+    const bevestigDeactiveren = async () => {
+        if (!teDeactiveren) return;
+        const { indicator, bron } = teDeactiveren;
+        setTeDeactiveren(null);
+        if (bron === 'tabel') {
+            await voerToggleUit(indicator, false);
+        } else {
+            await voerSaveUit();
         }
     };
 
     const handleValideer = async (status: OntologieStatus) => {
         if (!selectedIndicator) return;
         setValidatieLoading(true);
+        setFoutmelding(null);
+        setStatusmelding(null);
         try {
             const res = await indicatorenAPI.valideer(selectedIndicator.uuid, {
                 ontologische_beschrijving: validatieBeschrijving,
                 ontologie_status: status,
             });
             setSelectedIndicator(res.data);
-            const listRes = await indicatorenAPI.getAll({ search, met_data: metData, limit, offset });
+            const listRes = await indicatorenAPI.getAll({ search, met_data: metData, is_actief: isActiefParam, limit, offset });
             setIndicators(listRes.data.indicatoren);
+            setTotal(listRes.data.total);
+            setStatusmelding(`Ontologievalidatie voor "${res.data.naam}" is bijgewerkt.`);
         } catch (error) {
             console.error('Error validating indicator:', error);
+            setFoutmelding(haalFoutmelding(error, `Valideren van "${selectedIndicator.naam}" is mislukt.`));
         } finally {
             setValidatieLoading(false);
         }
@@ -163,6 +239,8 @@ export const IndicatorsPage: React.FC = () => {
     const handleResetToDraft = async () => {
         if (!selectedIndicator) return;
         setValidatieLoading(true);
+        setFoutmelding(null);
+        setStatusmelding(null);
         try {
             const res = await indicatorenAPI.valideer(selectedIndicator.uuid, {
                 ontologische_beschrijving: selectedIndicator.beschrijving_ai || '',
@@ -170,10 +248,13 @@ export const IndicatorsPage: React.FC = () => {
             });
             setSelectedIndicator(res.data);
             setValidatieBeschrijving(res.data.beschrijving_ai || '');
-            const listRes = await indicatorenAPI.getAll({ search, met_data: metData, limit, offset });
+            const listRes = await indicatorenAPI.getAll({ search, met_data: metData, is_actief: isActiefParam, limit, offset });
             setIndicators(listRes.data.indicatoren);
+            setTotal(listRes.data.total);
+            setStatusmelding(`Beschrijving van "${res.data.naam}" is teruggezet naar draft.`);
         } catch (error) {
             console.error('Error resetting indicator:', error);
+            setFoutmelding(haalFoutmelding(error, `Terugzetten van "${selectedIndicator.naam}" is mislukt.`));
         } finally {
             setValidatieLoading(false);
         }
@@ -190,7 +271,57 @@ export const IndicatorsPage: React.FC = () => {
     });
 
     return (
-        <div style={{ display: 'flex', gap: '1rem', height: 'calc(100vh - 140px)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', height: 'calc(100vh - 140px)' }}>
+            {foutmelding && (
+                <div role="alert" className="login-melding login-melding-fout">
+                    {foutmelding}
+                </div>
+            )}
+            {statusmelding && (
+                <div
+                    role="status"
+                    className="login-melding"
+                    style={{
+                        background: 'rgba(34, 197, 94, 0.12)',
+                        border: '1px solid var(--color-success, #22c55e)',
+                        color: 'var(--color-text-primary)',
+                    }}
+                >
+                    {statusmelding}
+                </div>
+            )}
+            {teDeactiveren && (
+                <div
+                    role="alertdialog"
+                    aria-labelledby="bevestig-deactiveren-titel"
+                    className="card"
+                    style={{
+                        border: '1px solid var(--color-warning, #f59e0b)',
+                        padding: '0.75rem 1rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.5rem',
+                    }}
+                >
+                    <strong id="bevestig-deactiveren-titel" style={{ fontSize: '0.95rem' }}>
+                        Indicator &ldquo;{teDeactiveren.indicator.naam}&rdquo; deactiveren?
+                    </strong>
+                    <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
+                        Deze indicator is gekoppeld aan {teDeactiveren.indicator.actieve_kompas_profielen?.length === 1 ? 'het actieve Kompasprofiel' : 'de actieve Kompasprofielen'}:{' '}
+                        <strong>{teDeactiveren.indicator.actieve_kompas_profielen?.join(', ')}</strong>.
+                        Na deactiveren verdwijnt hij uit de viewer, het Kompas, de Assistent en alle exports.
+                    </p>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        <button type="button" className="btn btn-danger" onClick={bevestigDeactiveren}>
+                            Toch deactiveren
+                        </button>
+                        <button type="button" className="btn btn-secondary" onClick={() => setTeDeactiveren(null)}>
+                            Annuleren
+                        </button>
+                    </div>
+                </div>
+            )}
+            <div style={{ display: 'flex', gap: '1rem', flex: 1, minHeight: 0 }}>
             {/* Left: List */}
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
                 <div className="card" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
@@ -275,36 +406,56 @@ export const IndicatorsPage: React.FC = () => {
                                             <td>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                                     <span>{ind.naam}</span>
-                                                    {ind.is_actief === false && (
+                                                    {ind.is_actief === false && !ind.vervangen_door_id && (
                                                         <span style={{ fontSize: '11px', padding: '3px 8px', background: '#ffffff', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '12px', fontWeight: 600, boxShadow: '0 1px 2px rgba(0,0,0,0.1)' }}>
-                                                            ● {ind.vervangen_door_id ? 'Inactief (Gemerged)' : 'Inactief'}
+                                                            ● Inactief
                                                         </span>
                                                     )}
                                                 </div>
                                             </td>
                                             <td>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-icon"
-                                                    onClick={(e) => handleToggleActief(ind, e)}
-                                                    title={ind.is_actief !== false ? 'Deactiveren (verbergen in viewer en kompas)' : 'Activeren (zichtbaar in viewer en kompas)'}
-                                                    aria-label={`${ind.naam} ${ind.is_actief !== false ? 'deactiveren' : 'activeren'}`}
-                                                    aria-pressed={ind.is_actief !== false}
-                                                    style={{
-                                                        color: ind.is_actief !== false ? 'var(--color-success, #22c55e)' : 'var(--color-text-muted, #94a3b8)',
-                                                        padding: '4px 6px',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        gap: '4px',
-                                                        fontSize: '0.8rem',
-                                                        border: '1px solid var(--color-border)',
-                                                        borderRadius: '4px',
-                                                        background: 'var(--color-surface)',
-                                                    }}
-                                                >
-                                                    {ind.is_actief !== false ? <Eye size={15} /> : <EyeOff size={15} />}
-                                                    <span>{ind.is_actief !== false ? 'Actief' : 'Inactief'}</span>
-                                                </button>
+                                                {ind.vervangen_door_id ? (
+                                                    <span
+                                                        title="Samengevoegd via deduplicatie — kan niet opnieuw worden geactiveerd"
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px',
+                                                            padding: '4px 8px',
+                                                            fontSize: '0.75rem',
+                                                            fontWeight: 600,
+                                                            borderRadius: '12px',
+                                                            border: '1px solid var(--color-border)',
+                                                            color: 'var(--color-text-secondary)',
+                                                            background: 'var(--color-surface-light, transparent)',
+                                                        }}
+                                                    >
+                                                        Vervangen (deduplicatie)
+                                                    </span>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-icon"
+                                                        onClick={(e) => handleToggleActief(ind, e)}
+                                                        title={ind.is_actief !== false ? 'Deactiveren (verbergen in viewer en kompas)' : 'Activeren (zichtbaar in viewer en kompas)'}
+                                                        aria-label={`${ind.naam} ${ind.is_actief !== false ? 'deactiveren' : 'activeren'}`}
+                                                        aria-pressed={ind.is_actief !== false}
+                                                        style={{
+                                                            color: ind.is_actief !== false ? 'var(--color-success, #22c55e)' : 'var(--color-text-muted, #94a3b8)',
+                                                            padding: '4px 6px',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px',
+                                                            fontSize: '0.8rem',
+                                                            border: '1px solid var(--color-border)',
+                                                            borderRadius: '4px',
+                                                            background: 'var(--color-surface)',
+                                                        }}
+                                                    >
+                                                        {ind.is_actief !== false ? <Eye size={15} /> : <EyeOff size={15} />}
+                                                        <span>{ind.is_actief !== false ? 'Actief' : 'Inactief'}</span>
+                                                    </button>
+                                                )}
                                             </td>
                                             <td>
                                                 <span className={`badge ${ind.polariteit === 'lager_is_beter' ? 'badge-negative' : 'badge-positive'}`}>
@@ -371,7 +522,7 @@ export const IndicatorsPage: React.FC = () => {
                                     </h3>
                                     {selectedIndicator.is_actief === false && (
                                         <span style={{ fontSize: '12px', padding: '4px 10px', background: '#ef4444', color: '#ffffff', borderRadius: '12px', fontWeight: 600, boxShadow: '0 2px 4px rgba(239, 68, 68, 0.2)' }}>
-                                            ● {selectedIndicator.vervangen_door_id ? 'Inactief (Gemerged)' : 'Inactief'}
+                                            ● {selectedIndicator.vervangen_door_id ? 'Vervangen (deduplicatie)' : 'Inactief'}
                                         </span>
                                     )}
                                 </div>
@@ -401,27 +552,66 @@ export const IndicatorsPage: React.FC = () => {
                                 {activeTab === 'basis' && (
                                     <>
                                         {/* Status in viewer & Kompas (#526) */}
-                                        <div style={{ padding: '10px 12px', background: 'var(--color-surface-light, #1E293B)', borderRadius: '6px', marginBottom: '14px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <div>
-                                                <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>Status in viewer & Kompas</div>
-                                                <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                                                    {editForm.is_actief !== false ? 'Zichtbaar in kiezer en Kompas' : 'Verborgen in viewer en buiten Kompas'}
+                                        <div style={{ padding: '10px 12px', background: 'var(--color-surface-light, #1E293B)', borderRadius: '6px', marginBottom: '14px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                                <div>
+                                                    <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>Status in viewer & Kompas</div>
+                                                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                                                        {selectedIndicator.vervangen_door_id
+                                                            ? 'Deze indicator is samengevoegd via deduplicatie en kan niet opnieuw worden geactiveerd.'
+                                                            : editForm.is_actief !== false
+                                                                ? 'Zichtbaar in kiezer en Kompas'
+                                                                : 'Verborgen in viewer en buiten Kompas'}
+                                                    </div>
                                                 </div>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                className={`btn ${editForm.is_actief !== false ? 'btn-secondary' : 'btn-danger'}`}
-                                                style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', padding: '6px 12px' }}
-                                                onClick={() => setEditForm(prev => ({ ...prev, is_actief: prev.is_actief === false }))}
-                                                aria-pressed={editForm.is_actief !== false}
-                                                aria-label={`Indicator ${editForm.is_actief !== false ? 'deactiveren' : 'activeren'}`}
-                                            >
-                                                {editForm.is_actief !== false ? (
-                                                    <><Eye size={14} style={{ color: 'var(--color-success, #22c55e)' }} /> Actief</>
+                                                {selectedIndicator.vervangen_door_id ? (
+                                                    <span
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            padding: '4px 10px',
+                                                            fontSize: '0.75rem',
+                                                            fontWeight: 600,
+                                                            borderRadius: '12px',
+                                                            border: '1px solid var(--color-border)',
+                                                            color: 'var(--color-text-secondary)',
+                                                            whiteSpace: 'nowrap',
+                                                        }}
+                                                    >
+                                                        Vervangen (deduplicatie)
+                                                    </span>
                                                 ) : (
-                                                    <><EyeOff size={14} /> Inactief</>
+                                                    <button
+                                                        type="button"
+                                                        className={`btn ${editForm.is_actief !== false ? 'btn-secondary' : 'btn-danger'}`}
+                                                        style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', padding: '6px 12px' }}
+                                                        onClick={() => setEditForm(prev => ({ ...prev, is_actief: prev.is_actief === false }))}
+                                                        aria-pressed={editForm.is_actief !== false}
+                                                        aria-label={`Indicator ${editForm.is_actief !== false ? 'deactiveren' : 'activeren'}`}
+                                                    >
+                                                        {editForm.is_actief !== false ? (
+                                                            <><Eye size={14} style={{ color: 'var(--color-success, #22c55e)' }} /> Actief</>
+                                                        ) : (
+                                                            <><EyeOff size={14} /> Inactief</>
+                                                        )}
+                                                    </button>
                                                 )}
-                                            </button>
+                                            </div>
+                                            {(selectedIndicator.actieve_kompas_profielen?.length ?? 0) > 0 && (
+                                                <div
+                                                    style={{
+                                                        fontSize: '0.75rem',
+                                                        padding: '6px 8px',
+                                                        borderRadius: '4px',
+                                                        background: editForm.is_actief === false ? 'rgba(245, 158, 11, 0.16)' : 'transparent',
+                                                        border: editForm.is_actief === false ? '1px solid var(--color-warning, #f59e0b)' : '1px solid var(--color-border)',
+                                                        color: editForm.is_actief === false ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+                                                    }}
+                                                >
+                                                    Gekoppeld aan actieve Kompasprofielen:{' '}
+                                                    <strong>{selectedIndicator.actieve_kompas_profielen?.join(', ')}</strong>
+                                                </div>
+                                            )}
                                         </div>
 
                                         <div className="form-group">
@@ -569,6 +759,7 @@ export const IndicatorsPage: React.FC = () => {
                         </div>
                     )}
                 </div>
+            </div>
             </div>
         </div>
     );

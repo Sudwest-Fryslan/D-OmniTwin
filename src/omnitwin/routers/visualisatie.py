@@ -144,7 +144,7 @@ def get_indicator_viz_config(indicator_uuid: UUID, db: Session = Depends(get_db)
                cs.classificatie, cs.klassen, cs.nodata_kleur
         FROM indicatoren i
         LEFT JOIN color_schemas cs ON i.color_schema_id = cs.id
-        WHERE i.uuid = :uuid
+        WHERE i.uuid = :uuid AND i.is_actief = true
     """),
             {"uuid": str(indicator_uuid)},
         )

@@ -338,7 +338,10 @@ def fetch_buildings_from_api(bbox: dict, max_pages: int = MAX_PAGES) -> dict:
 
 def get_indicator_code(db: Session, indicator_uuid: str) -> str | None:
     """Haal de indicator code op voor kleurmode-detectie."""
-    result = db.execute(text("SELECT code FROM indicatoren WHERE uuid = :uuid"), {"uuid": indicator_uuid}).fetchone()
+    result = db.execute(
+        text("SELECT code FROM indicatoren WHERE uuid = :uuid AND is_actief = true"),
+        {"uuid": indicator_uuid},
+    ).fetchone()
     return result.code if result else None
 
 
@@ -370,6 +373,7 @@ def enrich_features_with_color(features: list, db: Session, indicator_uuid: str 
                 SELECT DISTINCT ON (g.id) g.id as gebied_id, gd.waarde
                 FROM gebieden g
                 JOIN gebied_data gd ON gd.gebied_id = g.id
+                JOIN indicatoren ind ON ind.uuid = gd.indicator_uuid AND ind.is_actief = true
                 WHERE gd.indicator_uuid = CAST(:ind AS uuid)
                   AND g.id = ANY(:ids)
                   AND COALESCE(gd.scenario_id, 'current') = 'current'

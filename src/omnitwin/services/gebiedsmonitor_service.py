@@ -100,22 +100,22 @@ class GebiedsmonitorService:
             if jaar is not None:
                 join_type = "LEFT JOIN" if show_all else "INNER JOIN"
                 query_base += f"""
+                    LEFT JOIN indicatoren ind ON ind.uuid = CAST(:indicator_uuid AS uuid) AND ind.is_actief = true
                     {join_type} (
                         SELECT gebied_id, indicator_uuid, waarde, jaar, bron, n
                         FROM gebied_data
                         WHERE indicator_uuid = CAST(:indicator_uuid AS uuid)
                         AND jaar = :jaar
                         AND COALESCE(scenario_id, 'current') = 'current'
-                    ) i ON g.id = i.gebied_id
-                    LEFT JOIN indicatoren ind ON ind.uuid = CAST(:indicator_uuid AS uuid)
+                    ) i ON g.id = i.gebied_id AND i.indicator_uuid = ind.uuid
                 """
                 n_kolom = "i.n"
             else:
                 join_type = "LEFT JOIN" if show_all else "INNER JOIN"
                 query_base += f"""
+                    LEFT JOIN indicatoren ind ON ind.uuid = CAST(:indicator_uuid AS uuid) AND ind.is_actief = true
                     {join_type} vw_gebied_indicator_actueel i
-                        ON g.id = i.gebied_id AND i.indicator_uuid = CAST(:indicator_uuid AS uuid)
-                    LEFT JOIN indicatoren ind ON ind.uuid = CAST(:indicator_uuid AS uuid)
+                        ON g.id = i.gebied_id AND i.indicator_uuid = ind.uuid
                 """
                 # n van die actuele waarde (de view heeft geen n), voor kleine aantallen (#325)
                 n_kolom = (

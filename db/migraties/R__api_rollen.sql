@@ -109,7 +109,8 @@ SELECT id, uuid, naam, code, omschrijving, eenheid, polariteit, interpretatie_lo
        ontologische_beschrijving, ontologie_status, beschrijving_ai,
        is_actief, vervangen_door_id, hoofd_indicator_id, created_at, updated_at, toegang
 FROM public.indicatoren
-WHERE toegang = 'openbaar' OR public.verzoek_mag_intern();
+WHERE is_actief = true
+  AND (toegang = 'openbaar' OR public.verzoek_mag_intern());
 
 -- Actuele waarde per gebied en indicator (tests: use cases, #138). Zelfde regel als
 -- public.vw_gebied_indicator_actueel (V030), maar over de waarden die dit verzoek mag zien (#254):
